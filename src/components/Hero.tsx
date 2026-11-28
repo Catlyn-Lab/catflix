@@ -1,7 +1,7 @@
 import Hls from "hls.js";
 import { useNavigate } from "@solidjs/router";
 import { createEffect, createResource, createSignal, For, on, onCleanup, Show } from "solid-js";
-import { details, streams, type Item } from "../lib/api";
+import { details, streams, type Item, type Source } from "../lib/api";
 import { isTouch } from "../lib/device";
 import { rating, streamUrl, year } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -13,7 +13,9 @@ import { ShareDialog, ShareIcon } from "./Share";
 const SLIDE_MS = 9000;
 const PREVIEW_MS = 45_000;
 /** The preview starts once the slide has been looked at for a moment. */
-const PREVIEW_DELAY = 2500;
+const PREVIEW_DELAY = 1500;
+/** How long a slide waits for its preview to load before it counts down on its image. */
+const LOAD_MAX = 20_000;
 
 const wide = (url: string) => url.replace("/w500/", "/w1280/").replace("/w780/", "/w1280/");
 
@@ -40,16 +42,30 @@ export default function Hero(props: { items: Item[] }) {
   let root!: HTMLElement;
   let video: HTMLVideoElement | undefined;
   let hls: Hls | null = null;
-  let slideTimer = 0;
   let previewTimer = 0;
-  let stopTimer = 0;
+  let ticker = 0;
+  /** Where the preview started in the title, so its progress is measured from there. */
+  let previewFrom = 0;
+  let lastTick = 0;
 
   const [active, setActive] = createSignal(0);
   const [held, setHeld] = createSignal(false);
   const [playing, setPlaying] = createSignal(false);
   const [sound, setSound] = createSignal(Boolean(loadPrefs().previewSound));
   const [sharing, setSharing] = createSignal(false);
+  /**
+   * The slide's clock: "waiting" while its preview loads (no countdown yet), "image" counting
+   * down the slide time, "preview" following the preview's own playback. `progress` (0–1) drives
+   * the bar in the active thumbnail; at 1 the carousel moves on.
+   */
+  const [phase, setPhase] = createSignal<"waiting" | "image" | "preview">("image");
+  const [progress, setProgress] = createSignal(0);
+  let elapsed = 0;
+  let waited = 0;
   const item = () => props.items[active()] ?? props.items[0];
+  /** The same title (the list may be rebuilt with new objects for the same titles). */
+  const same = (a: Item | undefined, b: Item | undefined) =>
+    Boolean(a && b && a.type === b.type && a.id === b.id);
 
   // Logo and rating come from the title's details, fetched for the slide on show.
   const [info] = createResource(
@@ -60,10 +76,10 @@ export default function Hero(props: { items: Item[] }) {
 
   const stopPreview = () => {
     clearTimeout(previewTimer);
-    clearTimeout(stopTimer);
     hls?.destroy();
     hls = null;
     if (video) {
+      video.onerror = null;
       video.pause();
       video.removeAttribute("src");
       video.load();
@@ -71,44 +87,71 @@ export default function Hero(props: { items: Item[] }) {
     setPlaying(false);
   };
 
-  const next = () => setActive((index) => (index + 1) % Math.max(1, props.items.length));
-
-  const schedule = (ms = SLIDE_MS) => {
-    clearTimeout(slideTimer);
-    if (props.items.length > 1) slideTimer = window.setTimeout(() => !held() && next(), ms);
+  /** No preview for this slide after all: count down on its image instead. */
+  const showImage = () => {
+    stopPreview();
+    if (phase() !== "image") {
+      elapsed = 0;
+      setPhase("image");
+    }
   };
 
-  /** Find the slide's stream and play part of it, muted, at the lowest quality. */
+  const next = () => setActive((index) => (index + 1) % Math.max(1, props.items.length));
+
+  /* Streams found for the slides, kept for the visit; the next slide's is looked up ahead. */
+  const found = new Map<string, Promise<Source | null>>();
+  const sourceOf = (slide: Item) => {
+    const key = `${slide.type}:${slide.id}`;
+    if (!found.has(key)) {
+      const lookup =
+        slide.type === "movie"
+          ? streams("movie", slide.id)
+          : slide.type === "tv"
+            ? streams("tv", slide.id, 1, 1)
+            : Promise.resolve(null);
+      found.set(
+        key,
+        lookup.then((payload) => payload?.sources?.find((entry) => entry.url) ?? null).catch(() => null),
+      );
+    }
+    return found.get(key)!;
+  };
+
+  /**
+   * Play part of the slide's stream at the lowest quality. It always starts muted (browsers only
+   * let a video start by itself without sound); the viewer's sound choice is applied once it plays.
+   */
   const startPreview = async (slide: Item) => {
-    if (!video || !previewsAllowed()) return;
-    const found =
-      slide.type === "movie"
-        ? await streams("movie", slide.id).catch(() => null)
-        : slide.type === "tv"
-          ? await streams("tv", slide.id, 1, 1).catch(() => null)
-          : null;
-    const source = found?.sources?.find((entry) => entry.url);
-    if (!source || item() !== slide || !video) return;
-    const url = streamUrl(source);
+    if (!video) return;
+    const source = await sourceOf(slide);
+    if (!same(item(), slide) || !video) return;
+    if (!source) return showImage();
     const player = video;
-    player.muted = !sound();
+    player.muted = true;
     const begin = () => {
       const total = player.duration;
       if (Number.isFinite(total) && total > 600) player.currentTime = total * 0.15;
+      previewFrom = player.currentTime;
       void player
         .play()
         .then(() => {
-          if (item() !== slide) return stopPreview();
+          if (!same(item(), slide)) return stopPreview();
+          previewFrom = player.currentTime;
           setPlaying(true);
-          // The preview replaces the slide timer: move on when it ends.
-          clearTimeout(slideTimer);
-          stopTimer = window.setTimeout(() => {
-            stopPreview();
-            if (!held()) next();
-          }, PREVIEW_MS);
+          setPhase("preview");
+          setProgress(0);
+          if (sound()) {
+            player.muted = false;
+            // Not allowed to play with sound before the viewer has clicked: stay muted.
+            if (player.paused) {
+              player.muted = true;
+              void player.play().catch(() => undefined);
+            }
+          }
         })
-        .catch(() => stopPreview());
+        .catch(() => showImage());
     };
+    const url = streamUrl(source);
     if ((source.type === "hls" || /\.m3u8(\?|$)/i.test(source.url)) && Hls.isSupported()) {
       const stream = new Hls({
         startLevel: 0,
@@ -117,46 +160,75 @@ export default function Hero(props: { items: Item[] }) {
         renderTextTracksNatively: false,
       });
       hls = stream;
-      stream.on(Hls.Events.MANIFEST_PARSED, () => {
-        stream.autoLevelCapping = 0;
-        player.addEventListener("loadedmetadata", begin, { once: true });
-      });
-      stream.on(Hls.Events.ERROR, (_event, data) => data.fatal && stopPreview());
+      // Listen before loading: the metadata can arrive soon after the playlist.
+      player.addEventListener("loadedmetadata", begin, { once: true });
+      stream.on(Hls.Events.MANIFEST_PARSED, () => (stream.autoLevelCapping = 0));
+      stream.on(Hls.Events.ERROR, (_event, data) => data.fatal && hls === stream && showImage());
       stream.loadSource(url);
       stream.attachMedia(player);
     } else {
-      player.src = url;
       player.addEventListener("loadedmetadata", begin, { once: true });
-      player.onerror = () => stopPreview();
+      player.onerror = () => showImage();
+      player.src = url;
     }
   };
 
   createEffect(
     on(active, () => {
       stopPreview();
-      schedule();
+      elapsed = 0;
+      waited = 0;
+      setProgress(0);
       const slide = item();
-      if (slide) previewTimer = window.setTimeout(() => void startPreview(slide), PREVIEW_DELAY);
+      if (slide && previewsAllowed() && props.items.length) {
+        setPhase("waiting");
+        previewTimer = window.setTimeout(() => void startPreview(slide), PREVIEW_DELAY);
+        // The next slide's stream is looked up meanwhile, so its preview starts quickly.
+        const following = props.items[(active() + 1) % props.items.length];
+        if (following && !same(following, slide)) void sourceOf(following);
+      } else {
+        setPhase("image");
+      }
     }),
   );
 
-  // Paused while the viewer is on the hero (pointer or focus) or the page is hidden.
-  createEffect(
-    on(held, (now) => {
-      if (now) clearTimeout(slideTimer);
-      else if (!playing()) schedule();
-    }),
-  );
+  /** One clock for the slides: paused while held or hidden, so it resumes where it was. */
+  const tick = () => {
+    const now = performance.now();
+    const step = lastTick ? now - lastTick : 0;
+    lastTick = now;
+    if (props.items.length < 2 && phase() !== "preview") return;
+    if (held() || document.hidden) return;
+    if (phase() === "waiting") {
+      waited += step;
+      if (waited > PREVIEW_DELAY + LOAD_MAX) showImage();
+      return;
+    }
+    if (phase() === "image") {
+      elapsed += step;
+      setProgress(Math.min(1, elapsed / SLIDE_MS));
+      if (elapsed >= SLIDE_MS) next();
+      return;
+    }
+    if (video) {
+      const share = (video.currentTime - previewFrom) / (PREVIEW_MS / 1000);
+      setProgress(Math.max(0, Math.min(1, share)));
+      if (share >= 1 || video.ended) {
+        stopPreview();
+        if (props.items.length > 1) next();
+        else showImage();
+      }
+    }
+  };
+  ticker = window.setInterval(tick, 100);
+
   const onVisibility = () => {
-    if (document.hidden) {
-      stopPreview();
-      clearTimeout(slideTimer);
-    } else schedule();
+    if (document.hidden && phase() !== "image") showImage();
   };
   document.addEventListener("visibilitychange", onVisibility);
   onCleanup(() => {
     document.removeEventListener("visibilitychange", onVisibility);
-    clearTimeout(slideTimer);
+    clearInterval(ticker);
     stopPreview();
   });
 
@@ -283,6 +355,15 @@ export default function Hero(props: { items: Item[] }) {
               >
                 <img src={slide.backdrop ?? slide.image ?? ""} alt="" loading="lazy" />
                 <span>{slide.title}</span>
+                <Show when={index() === active()}>
+                  <b
+                    class="hero-thumb-bar"
+                    data-waiting={phase() === "waiting" || undefined}
+                    aria-hidden="true"
+                  >
+                    <i style={{ transform: `scaleX(${progress()})` }} />
+                  </b>
+                </Show>
               </button>
             )}
           </For>

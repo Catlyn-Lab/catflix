@@ -36,6 +36,9 @@ export const config = {
   catalogueHosts: list(env.VITE_CATALOGUE_HOSTS),
   animeBridge: trimSlash(env.VITE_ANIME_BRIDGE),
   dramaSite: trimSlash(env.VITE_DRAMA_SITE),
+  animeSite: trimSlash(env.VITE_ANIME_SITE),
+  /** Public reader for sources that refuse this server (the drama site at times). */
+  reader: env.VITE_READER_URL ?? "",
   /** Hosts whose anime and drama subtitle files may be translated (besides the source sites). */
   subtitleHosts: list(env.SUBTITLE_SOURCE_HOSTS || env.VITE_DIRECT_HOSTS),
   /** Analytics: an IP location service with `{ip}` in its address (when no CDN headers say). */

@@ -209,6 +209,29 @@ const MIGRATIONS = [
   CREATE INDEX analytics_events_title ON analytics_events(title_key, at);
   CREATE INDEX analytics_events_session ON analytics_events(session_id);
   `,
+  // 9: Top picks kept per viewer and language (earlier answers may be in the wrong language).
+  `
+  DROP TABLE recommendations;
+  CREATE TABLE recommendations (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    language    TEXT NOT NULL,
+    hash        TEXT NOT NULL,
+    json        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (user_id, language)
+  );
+  `,
+  // 10: genres worked out for the Asian drama catalogue (see dramaGenres.mjs).
+  `
+  CREATE TABLE drama_genres (
+    post_id     INTEGER PRIMARY KEY,
+    slug        TEXT NOT NULL,
+    categories  TEXT NOT NULL DEFAULT '[]',
+    genres      TEXT NOT NULL DEFAULT '[]',
+    tmdb_id     INTEGER,
+    matched_at  INTEGER NOT NULL
+  );
+  `,
 ];
 
 const current = db.prepare("PRAGMA user_version").get().user_version;

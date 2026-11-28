@@ -10,6 +10,8 @@
 //   /recommend     "Top picks for you" (AI ordering of the app's own candidates)
 //   /guest/start   may this guest start this title? (three titles, then the sign-up wall)
 //   /events        first-party analytics events
+//   /drama/genres  genres worked out for the Asian drama catalogue (from TMDB)
+//   /anime/list    the anime catalogue's filtered list (genre, ongoing) for the website
 //   /trending      "Trending on…" rows (platform rankings matched to the catalogue)
 //   /t/<kind>/<id> a shared title: its link preview, then the title in the app
 //   /subtitles/*   generated subtitles, and alternative drama subtitles (/subtitles/external)
@@ -30,6 +32,8 @@ import { handleRecommend } from "./recommend.mjs";
 import { handleTrending, startTrending } from "./trending.mjs";
 import { handleGuest } from "./guests.mjs";
 import { handleEvents } from "./analytics.mjs";
+import { handleAnimeList } from "./anime.mjs";
+import { handleDramaGenres, startDramaGenres } from "./dramaGenres.mjs";
 import { translateText } from "./translate.mjs";
 
 const dist = path.join(root, "dist");
@@ -218,6 +222,14 @@ async function route(req, res) {
 
   if (at.startsWith("/api/")) return forward(req, res);
   if (at.startsWith("/t/")) return sharePage(res, url);
+  if (at === "/drama/genres") {
+    cors(req, res);
+    return handleDramaGenres(req, res, url);
+  }
+  if (at === "/anime/list") {
+    cors(req, res);
+    return handleAnimeList(req, res, url);
+  }
   if (at === "/trending") {
     cors(req, res);
     return handleTrending(req, res);
@@ -298,4 +310,5 @@ http
   .listen(config.port, "127.0.0.1", () => {
     console.log("catflix on", config.port);
     startTrending();
+    startDramaGenres();
   });

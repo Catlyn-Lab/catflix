@@ -10,6 +10,7 @@ import { aiReady } from "./config.mjs";
 import { post, readJsonAnswer } from "./ai.mjs";
 import { db } from "./db.mjs";
 import { allow, fail, fromCatflix, readJson, send } from "./http.mjs";
+import { translateLines } from "./translate.mjs";
 
 const KEEP = 12 * 60 * 60_000;
 const PICKS = 12;
@@ -19,7 +20,7 @@ const RECOMMEND_GUIDE = [
   "Your only task is to choose, from a list of candidate titles, the ones a viewer is most likely to enjoy next, and say briefly why.",
   "",
   "Input: the user message is JSON with:",
-  "- `language`: the language for the reasons (en = English, id = Indonesian).",
+  "- `language` and `reasonLanguage`: the language every reason must be written in (en = English, id = Indonesian). Write all reasons in that language, never in another.",
   "- `history`: titles the viewer watched, most recent first. Each has `title`, `kind` (movie, tv, anime, drama), `genres`, `year`, `finished` (watched to the end) and `abandoned` (stopped early and not resumed).",
   "- `candidates`: titles the viewer has not watched. Each has `key`, `title`, `kind`, `genres`, `year` and a short `overview`.",
   "",
@@ -46,10 +47,31 @@ const list = (value, max, size) =>
     .slice(0, max)
     .map((entry) => entry.slice(0, size));
 
-const read = db.prepare("SELECT hash, json, created_at AS createdAt FROM recommendations WHERE user_id = ?");
+// One answer per viewer and language: an answer in another language is never shown.
+const read = db.prepare(
+  "SELECT hash, json, created_at AS createdAt FROM recommendations WHERE user_id = ? AND language = ?",
+);
 const write = db.prepare(`
-  INSERT INTO recommendations (user_id, hash, json, created_at) VALUES (?, ?, ?, ?)
-  ON CONFLICT(user_id) DO UPDATE SET hash = excluded.hash, json = excluded.json, created_at = excluded.created_at`);
+  INSERT INTO recommendations (user_id, language, hash, json, created_at) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT(user_id, language) DO UPDATE SET hash = excluded.hash, json = excluded.json, created_at = excluded.created_at`);
+
+const LANGUAGE_NAMES = { en: "English", id: "Indonesian (Bahasa Indonesia), casual and natural" };
+
+/** Reasons that came back in English for an Indonesian viewer: machine-translated before keeping. */
+const ENGLISH = /\b(the|your|you|with|and|of|this|that|like|for|from|finished|loved)\b/i;
+async function inLanguage(picks, language) {
+  if (language === "en") return picks;
+  const wrong = picks.map((pick, at) => (ENGLISH.test(pick.reason) ? at : -1)).filter((at) => at >= 0);
+  if (!wrong.length) return picks;
+  const fixed = await translateLines(
+    wrong.map((at) => picks[at].reason),
+    language,
+  ).catch(() => null);
+  if (!fixed) return picks;
+  const out = [...picks];
+  wrong.forEach((at, index) => (out[at] = { ...out[at], reason: text(fixed[index], 160) || out[at].reason }));
+  return out;
+}
 
 export async function handleRecommend(req, res, user) {
   if (req.method !== "POST") return fail(res, 405, "post only");
@@ -79,13 +101,13 @@ export async function handleRecommend(req, res, user) {
   const keys = new Set(candidates.map((entry) => entry.key).filter(Boolean));
   if (!history.length || keys.size < 4) return send(res, 200, { picks: [], source: "none" });
 
+  // Keyed by what the viewer watched (not by the candidates, which shift during the day): a new
+  // answer when the history changes, at most every 2 hours, and after 12 hours in any case.
   const hash = crypto
     .createHash("sha256")
-    .update(JSON.stringify([language, history.map((entry) => entry.title), [...keys].sort()]))
+    .update(JSON.stringify(history.map((entry) => [entry.title, entry.finished])))
     .digest("hex");
-  const cached = read.get(user.id);
-  // The same history and candidates: the earlier answer stands. Otherwise a new answer at most
-  // every 2 hours, and the earlier one meanwhile.
+  const cached = read.get(user.id, language);
   if (
     cached &&
     (cached.hash === hash ? Date.now() - cached.createdAt < KEEP : Date.now() - cached.createdAt < KEEP / 6)
@@ -97,16 +119,19 @@ export async function handleRecommend(req, res, user) {
   }
 
   try {
-    const answer = await post(RECOMMEND_GUIDE, JSON.stringify({ language, history, candidates }), {
-      maxTokens: 4000,
-    });
+    const answer = await post(
+      RECOMMEND_GUIDE,
+      JSON.stringify({ language, reasonLanguage: LANGUAGE_NAMES[language], history, candidates }),
+      { maxTokens: 4000 },
+    );
     const seen = new Set();
     const picks = (readJsonAnswer(answer).picks ?? [])
       .filter((pick) => pick && keys.has(pick.key) && !seen.has(pick.key) && seen.add(pick.key))
       .slice(0, PICKS)
       .map((pick) => ({ key: pick.key, reason: text(pick.reason, 160) }));
-    write.run(user.id, hash, JSON.stringify(picks), Date.now());
-    return send(res, 200, { picks, source: "ai" });
+    const translated = await inLanguage(picks, language);
+    write.run(user.id, language, hash, JSON.stringify(translated), Date.now());
+    return send(res, 200, { picks: translated, source: "ai" });
   } catch (error) {
     console.warn(`[recommend] ${error.message}`);
     return send(res, 200, { picks: cached ? JSON.parse(cached.json) : [], source: "error" });

@@ -1,4 +1,4 @@
-import { createResource, For, Show } from "solid-js";
+import { createMemo, createResource, For, Show } from "solid-js";
 import { A, useNavigate } from "@solidjs/router";
 import { clean, rating, year } from "../lib/format";
 import { home as fetchHome, type Item } from "../lib/api";
@@ -10,7 +10,7 @@ import Hero from "../components/Hero";
 import { trendingFor, type TrendRow } from "../lib/trending";
 import { recommendations, type RecRow } from "../lib/recommend";
 import { account, canSignIn, signIn } from "../lib/account";
-import { phraseOr, t } from "../lib/i18n";
+import { language, phraseOr, t } from "../lib/i18n";
 import { Empty, href, Play, Rail, SkeletonRails, Star, State, Translated } from "../components/ui";
 
 type Rail = { key: string; items: Item[] };
@@ -37,7 +37,7 @@ export default function Home() {
 
   const hero = () => feed()?.hero ?? null;
   /** Up to five featured titles: the catalogue's own pick, then the first rows' titles with art. */
-  const featured = (): Item[] => {
+  const featured = createMemo((): Item[] => {
     const out: Item[] = [];
     const seen = new Set<string>();
     for (const item of [hero(), ...rails().flatMap((rail) => rail.items.slice(0, 6))]) {
@@ -49,7 +49,7 @@ export default function Home() {
       if (out.length === 5) break;
     }
     return out;
-  };
+  });
 
   // Anime and dramas come from their own catalogues and get their own rails, so Home shows the
   // whole of Catflix rather than only its films and series.
@@ -90,7 +90,8 @@ export default function Home() {
 
   // Rows picked from the viewer's own history; signed-in viewers only (see recommend.ts).
   const [picks] = createResource(
-    () => account()?.id,
+    // Again when the language changes, so the reasons follow it.
+    () => (account() ? `${account()!.id}:${language()}` : undefined),
     () => recommendations().catch(() => [] as RecRow[]),
   );
 

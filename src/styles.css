@@ -3624,3 +3624,45 @@ a.btn .download-ring {
 .episode-row .episode-text {
   padding-right: 2.9rem;
 }
+
+/* The active thumbnail's clock: fills as the slide (or its preview) plays. */
+.hero-thumb-bar {
+  position: absolute;
+  left: 0.6rem;
+  right: 0.6rem;
+  bottom: 0.3rem;
+  z-index: 1;
+  height: 0.2rem;
+  border-radius: 0.2rem;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+.hero-thumb-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 0.1s linear;
+}
+/* Waiting for the preview to load: a soft pulse instead of a countdown. */
+.hero-thumb-bar[data-waiting] i {
+  transform: scaleX(1) !important;
+  background: rgba(255, 255, 255, 0.35);
+  animation: thumb-wait 1.2s ease-in-out infinite;
+}
+@keyframes thumb-wait {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-thumb-bar i {
+    transition: none;
+  }
+  .hero-thumb-bar[data-waiting] i {
+    animation: none;
+  }
+}
+.hero-thumb span {
+  padding-bottom: 0.7rem;
+}
