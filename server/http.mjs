@@ -106,3 +106,20 @@ export const clientIp = (req) =>
     .toString()
     .split(",")[0]
     .trim();
+
+/**
+ * The request comes from Catflix itself: the website or the apps (their origins are the allowed
+ * ones). Browsers always name the page a POST comes from; a request that names none (a script or
+ * another program) is refused when `strict`, as for anything that spends AI.
+ */
+export function fromCatflix(req, strict = false) {
+  const origin = req.headers.origin;
+  if (origin) return config.allowedOrigins.has(origin);
+  const referer = req.headers.referer;
+  if (!referer) return !strict;
+  try {
+    return config.allowedOrigins.has(new URL(referer).origin);
+  } catch {
+    return false;
+  }
+}

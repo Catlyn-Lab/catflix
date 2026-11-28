@@ -13,7 +13,7 @@
 import crypto from "node:crypto";
 import { config } from "./config.mjs";
 import { db } from "./db.mjs";
-import { allow, clientIp, cookies, fail, readJson, send } from "./http.mjs";
+import { allow, clientIp, cookies, fail, fromCatflix, readJson, send } from "./http.mjs";
 
 export const GUEST_TITLES = 3;
 const COOKIE = "catflix_guest";
@@ -70,19 +70,6 @@ function identify(req, signals) {
 
 const guestCookie = (value) =>
   `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${YEAR}${config.secureCookies ? "; Secure" : ""}`;
-
-/** Requests from another site (a page wrapping Catflix) are refused. */
-function fromCatflix(req) {
-  const origin = req.headers.origin;
-  if (origin) return config.allowedOrigins.has(origin);
-  const referer = req.headers.referer;
-  if (!referer) return true;
-  try {
-    return config.allowedOrigins.has(new URL(referer).origin);
-  } catch {
-    return false;
-  }
-}
 
 /**
  * POST /guest/start { titleKey, device?, fingerprint? }: may this viewer start this title?

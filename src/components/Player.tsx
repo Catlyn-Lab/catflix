@@ -1694,6 +1694,12 @@ export default function Player(props: PlayerProps) {
             }
           >
             <SubtitleMaker
+              title={{
+                kind: titleKind(),
+                id: props.id,
+                season: props.seasonNumber,
+                episode: props.episodeNumber,
+              }}
               sources={sources()}
               all={subtitles()}
               sourceName={captionName}

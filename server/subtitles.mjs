@@ -10,7 +10,7 @@ import { db } from "./db.mjs";
 import { TONES, languageName, translateWithAi } from "./ai.mjs";
 import { translateLines } from "./translate.mjs";
 import { externalFile, externalIdOf } from "./external.mjs";
-import { allow, fail, readJson, send, subresourceHeaders } from "./http.mjs";
+import { allow, fail, fromCatflix, readJson, send, subresourceHeaders } from "./http.mjs";
 
 /** Languages offered in the "Create subtitle" menu (codes the translators understand). */
 export const LANGUAGES = [
@@ -66,6 +66,123 @@ const privateAddress = (address) => {
 };
 
 /** Fetch a subtitle file from the public internet only: never this server's own network. */
+/* ------------------------------------------------- whose subtitles may be used */
+
+const hostOf = (value) => {
+  try {
+    return new URL(value).hostname;
+  } catch {
+    return "";
+  }
+};
+const within = (host, domains) => domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+
+/** An address and the address wrapped inside it (proxies carry the original as `url=`). */
+function addresses(value) {
+  const out = [value];
+  try {
+    const inner = new URL(value).searchParams.get("url");
+    if (inner) out.push(inner, ...addresses(inner).slice(1));
+  } catch {
+    /* not an address */
+  }
+  return out;
+}
+
+/** The subtitles the catalogue lists for a film or episode, kept for an hour. */
+const listed = new Map();
+async function catalogueSubtitles(kind, id, season, episode) {
+  const key = `${kind}:${id}:${season ?? ""}:${episode ?? ""}`;
+  const known = listed.get(key);
+  if (known && Date.now() - known.at < 3_600_000) return known.urls;
+  const query = new URLSearchParams({ type: kind, id: String(id) });
+  if (kind === "tv") {
+    query.set("season", String(season ?? 1));
+    query.set("episode", String(episode ?? 1));
+  }
+  for (const host of config.catalogueHosts) {
+    try {
+      const response = await fetch(`${host}/api/stream?${query}`, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) continue;
+      const payload = await response.json();
+      const urls = new Set((payload.subtitles ?? []).flatMap((entry) => addresses(entry.url ?? "")));
+      listed.set(key, { at: Date.now(), urls });
+      if (listed.size > 500) listed.delete(listed.keys().next().value);
+      return urls;
+    } catch {
+      /* the next host */
+    }
+  }
+  return new Set();
+}
+
+/** The subtitles the anime catalogue gives for an episode, kept for an hour. */
+async function animeSubtitles(id, episode) {
+  const key = `anime:${id}:${episode ?? 1}`;
+  const known = listed.get(key);
+  if (known && Date.now() - known.at < 3_600_000) return known.urls;
+  if (!config.animeBridge) return new Set();
+  const target = `${config.animeBridge}/resolve?${new URLSearchParams({ id, ep: String(episode ?? 1), sv: "12" })}`;
+  // Directly, or through the catalogue's proxy when the bridge refuses this server.
+  for (const url of [
+    target,
+    ...config.catalogueHosts.map((host) => `${host}/api/proxy?url=${encodeURIComponent(target)}`),
+  ]) {
+    try {
+      const response = await fetch(url, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) continue;
+      const payload = await response.json();
+      const urls = new Set((payload.subtitles ?? []).flatMap((entry) => addresses(entry.url ?? "")));
+      listed.set(key, { at: Date.now(), urls });
+      return urls;
+    } catch {
+      /* the next way */
+    }
+  }
+  return new Set();
+}
+
+/**
+ * Only subtitles of a Catflix title can be translated, so nobody can feed the translator or the
+ * AI a text of their own. A film or series episode: the file must be one the catalogue lists
+ * for it (asked again here, not taken from the app); the same for an anime episode. Dramas, whose
+ * catalogue only the app can read: the file must come from the drama hosts, or be one this
+ * server keeps.
+ */
+export async function trustedSource(sourceUrl, title) {
+  const candidates = addresses(sourceUrl);
+  const own = hostOf(config.publicUrl);
+  if (candidates.some((value) => hostOf(value) === own)) return true;
+  if (title && (title.kind === "movie" || title.kind === "tv") && /^\d+$/.test(String(title.id))) {
+    const urls = await catalogueSubtitles(title.kind, title.id, title.season, title.episode);
+    if (candidates.some((value) => urls.has(value))) return true;
+  }
+  if (title?.kind === "anime" && title.id) {
+    const urls = await animeSubtitles(title.id, title.episode);
+    if (candidates.some((value) => urls.has(value))) return true;
+  }
+  if (title && (title.kind === "anime" || title.kind === "drama")) {
+    const domains = [
+      ...config.subtitleHosts,
+      ...config.lockedHosts,
+      ...config.catalogueHosts.map(hostOf),
+      hostOf(config.animeBridge),
+      hostOf(config.dramaSite),
+    ].filter(Boolean);
+    if (candidates.some((value) => within(hostOf(value), domains))) return true;
+  }
+  console.warn(
+    `[subtitles] refused a source from ${hostOf(candidates[candidates.length - 1])} (${title?.kind ?? "no title"})`,
+  );
+  return false;
+}
+
 async function fetchSource(url) {
   const target = new URL(url);
   if (!["https:", "http:"].includes(target.protocol)) throw new Error("not a web address");
@@ -233,8 +350,22 @@ export async function handleSubtitles(req, res, url, user) {
     const target = LANGUAGES.includes(body.targetLang) ? body.targetLang : null;
     const method = body.method === "ai" ? "ai" : "translate";
     if (!sourceUrl || !target) return fail(res, 400, "choose a subtitle and a language");
-    // Translated subtitles (translator or AI) are for signed-in viewers.
+    // Translated subtitles (translator or AI) are for signed-in viewers, from Catflix itself, and
+    // only for the subtitles of a Catflix title.
     if (!user) return fail(res, 401, "sign in to create subtitles");
+    if (!fromCatflix(req, true)) return fail(res, 403, "not allowed from here");
+    const title =
+      body.title && typeof body.title === "object"
+        ? {
+            kind: String(body.title.kind ?? ""),
+            id: String(body.title.id ?? "").slice(0, 120),
+            season: Number(body.title.season) || undefined,
+            episode: Number(body.title.episode) || undefined,
+          }
+        : null;
+    if (!(await trustedSource(sourceUrl, title))) {
+      return fail(res, 403, "only the subtitles of a Catflix title can be translated");
+    }
 
     let tone = "";
     if (method === "ai") {

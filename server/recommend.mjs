@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import { aiReady } from "./config.mjs";
 import { post, readJsonAnswer } from "./ai.mjs";
 import { db } from "./db.mjs";
-import { allow, fail, readJson, send } from "./http.mjs";
+import { allow, fail, fromCatflix, readJson, send } from "./http.mjs";
 
 const KEEP = 12 * 60 * 60_000;
 const PICKS = 12;
@@ -54,6 +54,8 @@ const write = db.prepare(`
 export async function handleRecommend(req, res, user) {
   if (req.method !== "POST") return fail(res, 405, "post only");
   if (!user) return fail(res, 401, "sign in for recommendations");
+  // The AI is Catflix's own: only its website and apps may ask.
+  if (!fromCatflix(req, true)) return fail(res, 403, "not allowed from here");
   if (!aiReady()) return send(res, 200, { picks: [], source: "none" });
 
   const body = await readJson(req);
