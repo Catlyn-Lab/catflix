@@ -5,6 +5,7 @@ import { home as fetchHome, type Item } from "../lib/api";
 import { animeList, dramaList } from "../lib/sources";
 import { watchRevision } from "../lib/store";
 import { continueWatching } from "../lib/continue";
+import { laterItems } from "../lib/later";
 import { phraseOr, t } from "../lib/i18n";
 import { Empty, href, Play, Rail, SkeletonRails, Star, State, Translated } from "../components/ui";
 
@@ -132,6 +133,9 @@ export default function Home() {
         <div class="wrap wrap-rails" data-flush={hero() ? undefined : true}>
           <Show when={resume().length}>
             <Rail heading={t("home.continue")} items={resume()} />
+          </Show>
+          <Show when={laterItems().length}>
+            <Rail heading={t("later.title")} items={laterItems()} />
           </Show>
           <For each={rails()}>{(rail) => <Rail heading={heading(rail.key)} items={rail.items} />}</For>
           <Show when={extra()?.anime.length}>

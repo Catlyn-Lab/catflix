@@ -2861,3 +2861,60 @@ html[data-device="tv"] .segmented button:focus-visible {
     opacity: 0.6;
   }
 }
+
+/* ---------------------------------------------------------- app toast */
+
+.app-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  z-index: 90;
+  max-width: min(90vw, 28rem);
+  padding: 0.7rem 1.1rem;
+  border-radius: 0.8rem;
+  background: var(--ink-high);
+  border: 1px solid var(--ink-line);
+  color: var(--text);
+  font-size: 0.92rem;
+  box-shadow: 0 0.6rem 2rem rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, 1rem);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+.app-toast[data-shown] {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* A card with a remove button in its corner (Watch later, history). */
+.card-shell {
+  position: relative;
+}
+.card-remove {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  width: 2rem;
+  height: 2rem;
+  background: rgba(9, 8, 15, 0.78);
+  border: 1px solid var(--ink-line);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.card-remove svg {
+  width: 1rem;
+  height: 1rem;
+}
+.card-shell:hover .card-remove,
+.card-shell:focus-within .card-remove,
+.card-remove:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .card-remove {
+    opacity: 1;
+  }
+}

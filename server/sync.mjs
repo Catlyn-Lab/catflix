@@ -30,6 +30,26 @@ const upsertHistory = db.prepare(`
     poster = COALESCE(excluded.poster, history.poster), watched_at = excluded.watched_at
   WHERE excluded.watched_at > history.watched_at`);
 
+/** Lists a client may keep here, and how large one entry may be. */
+const LISTS = new Set(["later", "titles"]);
+const MAX_ITEM_JSON = 8000;
+
+const upsertItem = db.prepare(`
+  INSERT INTO user_items (user_id, list, key, json, deleted, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT(user_id, list, key) DO UPDATE SET
+    json = excluded.json, deleted = excluded.deleted, updated_at = excluded.updated_at
+  WHERE excluded.updated_at > user_items.updated_at`);
+
+/** Entries of one list, newest first (for the server's own use, e.g. recommendations). */
+export const listItems = (userId, list, limit = 500) =>
+  db
+    .prepare(
+      `SELECT key, json, updated_at AS updatedAt FROM user_items
+       WHERE user_id = ? AND list = ? AND deleted = 0 ORDER BY updated_at DESC LIMIT ?`,
+    )
+    .all(userId, list, limit)
+    .map((row) => ({ key: row.key, value: JSON.parse(row.json ?? "null"), updatedAt: row.updatedAt }));
+
 export async function handleSync(req, res, url, user) {
   if (!user) return fail(res, 401, "sign in to sync");
   const route = url.pathname;
@@ -46,9 +66,23 @@ export async function handleSync(req, res, url, user) {
     const prefs = db
       .prepare("SELECT json, updated_at AS updatedAt FROM prefs WHERE user_id = ?")
       .get(user.id);
+    const items = db
+      .prepare(
+        `SELECT list, key, json, deleted, updated_at AS updatedAt
+         FROM user_items WHERE user_id = ? AND updated_at > ? ORDER BY updated_at`,
+      )
+      .all(user.id, since)
+      .map((row) => ({
+        list: row.list,
+        key: row.key,
+        value: row.deleted ? null : JSON.parse(row.json ?? "null"),
+        deleted: Boolean(row.deleted),
+        updatedAt: row.updatedAt,
+      }));
     return send(res, 200, {
       now: Date.now(),
       progress,
+      items,
       prefs: prefs ? { value: JSON.parse(prefs.json), updatedAt: prefs.updatedAt } : null,
     });
   }
@@ -93,6 +127,28 @@ export async function handleSync(req, res, url, user) {
     return send(res, 200, { ok: true, count: items.length });
   }
 
+  if (route === "/sync/items" && req.method === "PUT") {
+    const body = await readJson(req);
+    const items = Array.isArray(body.items) ? body.items.slice(0, MAX_ITEMS) : [];
+    db.exec("BEGIN");
+    try {
+      for (const item of items) {
+        const list = text(item.list, 20);
+        const key = text(item.key, 200);
+        const updatedAt = Math.min(Number(item.updatedAt) || 0, Date.now() + 60_000);
+        if (!list || !LISTS.has(list) || !key || !updatedAt) continue;
+        const json = item.deleted ? null : JSON.stringify(item.value ?? null);
+        if (json && json.length > MAX_ITEM_JSON) continue;
+        upsertItem.run(user.id, list, key, json, item.deleted ? 1 : 0, updatedAt);
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    return send(res, 200, { ok: true, count: items.length });
+  }
+
   if (route === "/sync/prefs" && req.method === "PUT") {
     const body = await readJson(req);
     const updatedAt = Math.min(Number(body.updatedAt) || Date.now(), Date.now() + 60_000);
@@ -118,6 +174,9 @@ export async function handleSync(req, res, url, user) {
 
   if (route === "/sync/history" && req.method === "DELETE") {
     db.prepare("DELETE FROM history WHERE user_id = ?").run(user.id);
+    db.prepare(
+      "UPDATE user_items SET deleted = 1, json = NULL, updated_at = ? WHERE user_id = ? AND list = 'titles'",
+    ).run(Date.now(), user.id);
     return send(res, 200, { ok: true });
   }
 

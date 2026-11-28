@@ -138,6 +138,18 @@ export const Check = (p: IconProps) => (
   </svg>
 );
 
+export const Plus = (p: IconProps) => (
+  <svg viewBox="0 0 24 24" {...stroke} stroke-width="2.4" class={p.class} aria-hidden="true">
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+);
+
+export const Bookmark = (p: IconProps) => (
+  <svg viewBox="0 0 24 24" {...stroke} class={p.class} aria-hidden="true">
+    <path d="M6 4h12v16l-6-4-6 4Z" />
+  </svg>
+);
+
 export const Star = (p: IconProps) => (
   <svg viewBox="0 0 24 24" fill="currentColor" class={p.class} aria-hidden="true">
     <path d="M12 3.2l2.6 5.5 6 .8-4.4 4.2 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.5l6-.8Z" />
@@ -201,6 +213,27 @@ export const Globe = (p: IconProps) => (
 );
 
 /** Catflix link for an item. */
+/* ------------------------------------------------------------- toasts */
+
+const [toastText, setToastText] = createSignal("");
+let toastTimer = 0;
+
+/** A short confirmation at the bottom of the screen ("Added to Watch later"). */
+export function notify(message: string, ms = 2400) {
+  setToastText(message);
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => setToastText(""), ms);
+}
+
+/** Mounted once by the shell. */
+export function Toasts() {
+  return (
+    <div class="app-toast" role="status" aria-live="polite" data-shown={toastText() ? "" : undefined}>
+      {toastText()}
+    </div>
+  );
+}
+
 export function href(item: { type: string; id: string }) {
   if (item.type === "anime") return `/anime/${item.id}`;
   if (item.type === "drama") return `/drama/${item.id}`;

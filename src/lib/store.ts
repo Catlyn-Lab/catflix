@@ -30,7 +30,19 @@ export type WatchMeta = { title?: string; poster?: string | null };
 
 /** A change for the sync layer (see `sync.ts`). */
 export type Change =
-  { kind: "progress"; key: string; record: WatchRecord | null; updatedAt: number } | { kind: "prefs" };
+  | { kind: "progress"; key: string; record: WatchRecord | null; updatedAt: number }
+  | { kind: "item"; list: ListName; key: string; value: unknown; updatedAt: number }
+  | { kind: "prefs" };
+
+/**
+ * Small keyed lists kept on this device and synced when signed in: "later" (Watch later) and
+ * "titles" (what each watched title is, for history and recommendations).
+ */
+export type ListName = "later" | "titles";
+type Entry<T> = { value: T; updatedAt: number };
+/** Removed entries stay as tombstones (value null) so the removal syncs too. */
+type ListMap<T> = Record<string, { value: T | null; updatedAt: number }>;
+const listKey = (list: ListName) => `catflix:list:${list}`;
 
 let notify: (change: Change) => void = () => {};
 /** Called by the sync layer; local changes are reported to it. */
@@ -236,3 +248,57 @@ export const sameTitle = (title?: string) =>
     .normalize("NFKD")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
+
+/* ------------------------------------------------------------------ lists */
+
+const [listRevision, setListRevision] = createSignal(0);
+
+function readList<T>(list: ListName): ListMap<T> {
+  return read<ListMap<T>>(listKey(list), {});
+}
+
+/** The live entries of a list, newest first. Reactive. */
+export function listEntries<T>(list: ListName): (Entry<T> & { key: string })[] {
+  listRevision();
+  return Object.entries(readList<T>(list))
+    .filter(([, entry]) => entry.value !== null)
+    .map(([key, entry]) => ({ key, value: entry.value as T, updatedAt: entry.updatedAt }))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function listItem<T>(list: ListName, key: string): T | null {
+  listRevision();
+  return (readList<T>(list)[key]?.value as T | undefined) ?? null;
+}
+
+/** Add or replace an entry; `null` removes it. */
+export function putItem<T>(list: ListName, key: string, value: T | null) {
+  const map = readList<T>(list);
+  if (value === null && !map[key]?.value) return;
+  const updatedAt = Date.now();
+  map[key] = { value, updatedAt };
+  // Tombstones older than 60 days have synced long ago.
+  for (const [name, entry] of Object.entries(map)) {
+    if (entry.value === null && updatedAt - entry.updatedAt > 60 * 86_400_000) delete map[name];
+  }
+  write(listKey(list), map);
+  setListRevision((value) => value + 1);
+  notify({ kind: "item", list, key, value, updatedAt });
+}
+
+/** Every entry with its tombstones, for the first upload after signing in. */
+export const allItems = (list: ListName) => readList<unknown>(list);
+
+/** Entries from another device: each replaces the local one only if it is newer. */
+export function mergeItems(items: { list: ListName; key: string; value: unknown; updatedAt: number }[]) {
+  if (!items.length) return;
+  const byList = new Map<ListName, ListMap<unknown>>();
+  for (const item of items) {
+    const map = byList.get(item.list) ?? readList<unknown>(item.list);
+    byList.set(item.list, map);
+    if ((map[item.key]?.updatedAt ?? 0) >= item.updatedAt) continue;
+    map[item.key] = { value: item.value, updatedAt: item.updatedAt };
+  }
+  for (const [list, map] of byList) write(listKey(list), map);
+  setListRevision((value) => value + 1);
+}

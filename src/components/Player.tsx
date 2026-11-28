@@ -16,7 +16,16 @@ import { isBackKey, isTouch, usesDpad } from "../lib/device";
 import { streamUrl } from "../lib/format";
 import { language, matchesLanguage, t } from "../lib/i18n";
 import { directionOf, moveFocus } from "../lib/spatial";
-import { clearProgress, getProgress, loadPrefs, savePrefs, saveProgress } from "../lib/store";
+import {
+  clearProgress,
+  getProgress,
+  isFinished,
+  loadPrefs,
+  savePrefs,
+  saveProgress,
+  type TitleKind,
+} from "../lib/store";
+import { watchedSome } from "../lib/later";
 import {
   Back,
   Captions,
@@ -177,9 +186,17 @@ export default function Player(props: PlayerProps) {
     const [type, ...rest] = key().split(":");
     return getProgress(type, rest.join(":"))?.positionSeconds ?? 0;
   });
+  /** The title as lists know it: a film, or a series from one of the catalogues. */
+  const titleKind = (): TitleKind => (props.type === "movie" ? "movie" : (props.kind ?? "tv"));
   const remember = (position: number, total: number) => {
     const [type, ...rest] = key().split(":");
     saveProgress(type, rest.join(":"), position, total, { title: props.title, poster: props.poster });
+    watchedSome(
+      titleKind(),
+      props.id,
+      position,
+      isFinished(type, { positionSeconds: position, durationSeconds: total }),
+    );
   };
   const forget = () => {
     const [type, ...rest] = key().split(":");

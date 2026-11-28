@@ -12,7 +12,8 @@ import {
 import { animeDetails, animeEpisodes, dramaDetails, dramaEpisodes } from "../lib/sources";
 import { getProgress, lastEpisode } from "../lib/store";
 import { genreName, language, seasonName, t } from "../lib/i18n";
-import { Card, Empty, Play, Star, State, Translated } from "../components/ui";
+import { Card, Check, Empty, notify, Play, Plus, Star, State, Translated } from "../components/ui";
+import { addLater, isLater, removeLater } from "../lib/later";
 
 type TitleType = MediaType | ExtraType;
 type Props = { type: TitleType; id: string };
@@ -104,6 +105,17 @@ export default function Detail(props: Props) {
 
   const watchedEpisode = (episode: Episode) =>
     getProgress("episode", `${series()}:${episode.season_number}:${episode.episode_number}`);
+  const laterKind = () => (props.type === "movie" ? "movie" : props.type);
+  const saved = () => isLater(laterKind(), props.id);
+  const toggleLater = (item: Details) => {
+    if (saved()) {
+      removeLater(laterKind(), props.id);
+      notify(t("later.removed"));
+    } else {
+      addLater({ kind: laterKind(), id: props.id, title: item.title, poster: item.poster ?? item.backdrop });
+      notify(t("later.added"));
+    }
+  };
   const watchedFilm = () => (props.type === "movie" ? getProgress("movie", props.id) : null);
 
   /** What the main button plays: the episode watched last, or the one after it once that is finished. */
@@ -223,6 +235,12 @@ export default function Detail(props: Props) {
                       disabled={props.type !== "movie" && !nextUp()}
                     >
                       <Play /> {playLabel()}
+                    </button>
+                    <button class="btn btn-ghost" aria-pressed={saved()} onClick={() => toggleLater(item())}>
+                      <Show when={saved()} fallback={<Plus />}>
+                        <Check />
+                      </Show>{" "}
+                      {saved() ? t("later.saved") : t("later.add")}
                     </button>
                     <Show when={item().trailers?.[0]?.key}>
                       <a

@@ -124,6 +124,20 @@ const MIGRATIONS = [
     fetched_at  INTEGER NOT NULL
   );
   `,
+  // 4: small per-user lists kept in sync: "later" (Watch later) and "titles" (what each watched
+  // title is: genres, description and so on, for history and recommendations).
+  `
+  CREATE TABLE user_items (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    list        TEXT NOT NULL,
+    key         TEXT NOT NULL,
+    json        TEXT,
+    deleted     INTEGER NOT NULL DEFAULT 0,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (user_id, list, key)
+  );
+  CREATE INDEX user_items_since ON user_items(user_id, updated_at);
+  `,
 ];
 
 const current = db.prepare("PRAGMA user_version").get().user_version;

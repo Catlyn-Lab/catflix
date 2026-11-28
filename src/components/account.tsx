@@ -168,6 +168,9 @@ export function AccountButton() {
             <A class="account-row" href="/history" role="menuitem" onClick={() => setOpen(false)}>
               {t("account.history")}
             </A>
+            <A class="account-row" href="/watch-later" role="menuitem" onClick={() => setOpen(false)}>
+              {t("later.title")}
+            </A>
             <button
               class="account-row"
               role="menuitem"

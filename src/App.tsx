@@ -5,6 +5,7 @@ import Browse from "./pages/Browse";
 import Anime from "./pages/Anime";
 import Drama from "./pages/Drama";
 import History from "./pages/History";
+import WatchLater from "./pages/WatchLater";
 import { AccountButton, SignInGate } from "./components/account";
 import { account, accountStatus, loadAccount, needsAccount } from "./lib/account";
 import { startSync } from "./lib/sync";
@@ -21,6 +22,7 @@ import {
   Search,
   SeriesIcon,
   SparkleIcon,
+  Toasts,
 } from "./components/ui";
 import { isBackKey, usesDpad } from "./lib/device";
 import { languageChosen, t } from "./lib/i18n";
@@ -178,6 +180,8 @@ function Shell(props: RouteSectionProps) {
         </nav>
       )}
 
+      <Toasts />
+
       <Show when={languageOpen()}>
         <LanguageDialog firstRun={!languageChosen()} onClose={() => undefined} />
       </Show>
@@ -200,6 +204,7 @@ export default function App() {
       <Route path="/drama" component={Drama} />
       <Route path="/search" component={SearchPage} />
       <Route path="/history" component={History} />
+      <Route path="/watch-later" component={WatchLater} />
       <Route path="/movie/:id" component={(p) => <Detail type="movie" id={p.params.id ?? ""} />} />
       <Route path="/series/:id" component={(p) => <Detail type="tv" id={p.params.id ?? ""} />} />
       <Route path="/anime/:id" component={(p) => <Detail type="anime" id={p.params.id ?? ""} />} />
