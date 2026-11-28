@@ -65,6 +65,12 @@ Sources are HLS with separate audio and subtitle tracks; `hls.js` plays them. UR
 expire, so refresh with a new `stream` request. An empty `sources` array is normal for titles no
 source carries yet — the player offers to retry.
 
+`quality` is usually `"auto"`. When a source names a resolution (`"1080p"`) or a release format
+(`"WEB-DL"`, `"CAM"`, `"BluRay"`…) in `quality` or `server`, the player shows it
+(`releaseFormat()` in `src/lib/format.ts`) and puts better copies first; it never guesses a
+format. The resolution label comes from the stream's own HLS levels. The anime catalogue's
+detail has its own `quality` (for example `"HD"`), shown on the details page.
+
 ### Anime and Asian drama
 
 These sections have their own catalogues, read by `src/lib/sources.ts` (configured by

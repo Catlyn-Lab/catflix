@@ -78,6 +78,9 @@ const en = {
   "later.emptyTitle": "Nothing saved yet",
   "later.emptyHint":
     "Add films and series with Watch later on their page. They leave this list once you watch them.",
+  "detail.upTo": "Up to {quality}",
+  "detail.qualityHint":
+    "The copy's format when the catalogue names it, and the best picture it has played in on this device",
   "rec.top": "Top picks for you",
   "rec.because": "Because you watched {title}",
   "rec.moreGenre": "More {genre}",
@@ -353,6 +356,9 @@ const id: Record<Phrase, string> = {
   "later.emptyTitle": "Belum ada yang disimpan",
   "later.emptyHint":
     "Tambahkan film dan serial dengan tombol Tonton nanti di halamannya. Judul akan hilang dari daftar ini setelah kamu menontonnya.",
+  "detail.upTo": "Hingga {quality}",
+  "detail.qualityHint":
+    "Format salinan bila katalog menyebutkannya, dan kualitas gambar terbaik yang pernah diputar di perangkat ini",
   "rec.top": "Pilihan teratas untukmu",
   "rec.because": "Karena kamu menonton {title}",
   "rec.moreGenre": "Lebih banyak {genre}",

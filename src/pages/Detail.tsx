@@ -1,6 +1,16 @@
 import { A, useNavigate } from "@solidjs/router";
 import { createEffect, createMemo, createResource, createSignal, For, on, Show } from "solid-js";
-import { clean, episodeLabel, rating, runtime, year } from "../lib/format";
+import {
+  bestHeight,
+  clean,
+  episodeLabel,
+  isCinemaCopy,
+  rating,
+  releaseFormat,
+  resolutionLabel,
+  runtime,
+  year,
+} from "../lib/format";
 import {
   details,
   season as fetchSeason,
@@ -107,6 +117,16 @@ export default function Detail(props: Props) {
   const watchedEpisode = (episode: Episode) =>
     getProgress("episode", `${series()}:${episode.season_number}:${episode.episode_number}`);
   const [sharing, setSharing] = createSignal(false);
+  /** The copy's format when the catalogue names one, and the best picture it has played in here. */
+  const copyBadge = () => {
+    const best = bestHeight(`${props.type}:${props.id}`);
+    return [
+      releaseFormat(current()?.quality)?.label,
+      best ? t("detail.upTo", { quality: resolutionLabel(best) }) : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  };
   const laterKind = () => (props.type === "movie" ? "movie" : props.type);
   const saved = () => isLater(laterKind(), props.id);
   const toggleLater = (item: Details) => {
@@ -213,6 +233,15 @@ export default function Detail(props: Props) {
                       </span>
                     </Show>
                     <For each={facts()}>{(fact) => <span>{fact}</span>}</For>
+                    <Show when={copyBadge()}>
+                      <span
+                        class="quality-badge"
+                        data-cinema={isCinemaCopy(releaseFormat(item().quality)?.label) || undefined}
+                        title={t("detail.qualityHint")}
+                      >
+                        {copyBadge()}
+                      </span>
+                    </Show>
                   </div>
                   <Show when={(item().genres ?? []).length}>
                     <div class="genres">

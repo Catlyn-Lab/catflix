@@ -56,3 +56,73 @@ export function clean(items?: unknown): Paged<any>["results"] {
 export function sortByRating<T extends { rating?: string | null }>(items: T[]) {
   return [...items].sort((a, b) => Number(b.rating ?? 0) - Number(a.rating ?? 0));
 }
+
+/** Release formats, worst first. Read from whatever a source says about a copy. */
+const FORMATS: { label: string; test: RegExp; rank: number }[] = [
+  { label: "CAM", test: /\b(hd-?)?cam(rip)?\b/i, rank: 0 },
+  { label: "TS", test: /\b(hd-?)?(ts|telesync|tc|telecine)\b/i, rank: 1 },
+  { label: "SCR", test: /\b(dvd)?scr(eener)?\b/i, rank: 2 },
+  { label: "HDTV", test: /\bhdtv\b/i, rank: 3 },
+  { label: "WEBRip", test: /\bweb-?rip\b/i, rank: 4 },
+  { label: "HDRip", test: /\b(hd|dvd)-?rip\b/i, rank: 4 },
+  { label: "WEB-DL", test: /\bweb-?(dl)?\b/i, rank: 5 },
+  { label: "BluRay", test: /\b(blu-?ray|bd-?rip|brrip|bd)\b/i, rank: 6 },
+  { label: "HD", test: /^\s*hd\s*$/i, rank: 5 },
+];
+
+/** "WEB-DL", "CAM"…, or null when the text names no format. Never guessed. */
+export function releaseFormat(...texts: (string | null | undefined)[]) {
+  for (const text of texts) {
+    if (!text || /^auto$/i.test(text)) continue;
+    const found = FORMATS.find((entry) => entry.test.test(text));
+    if (found) return found;
+  }
+  return null;
+}
+
+/** A copy recorded in a cinema: shown with a warning colour. */
+export const isCinemaCopy = (label?: string | null) => label === "CAM" || label === "TS" || label === "SCR";
+
+/** "4K", "1080p" and so on, from the picture's height. */
+export function resolutionLabel(height?: number | null) {
+  if (!height) return "";
+  if (height >= 2000) return "4K";
+  if (height >= 1400) return "1440p";
+  if (height >= 1000) return "1080p";
+  if (height >= 700) return "720p";
+  if (height >= 470) return "480p";
+  return `${height}p`;
+}
+
+/** "Full HD", "HD"… for the same height. */
+export function resolutionName(height?: number | null) {
+  if (!height) return "";
+  if (height >= 2000) return "4K Ultra HD";
+  if (height >= 1000) return "Full HD";
+  if (height >= 700) return "HD";
+  return "SD";
+}
+
+const BEST_KEY = "catflix:best";
+
+/** The best picture a title has played in, remembered for its details page. */
+export function rememberBest(titleKey: string, height: number) {
+  try {
+    const all = JSON.parse(localStorage.getItem(BEST_KEY) ?? "{}") as Record<string, number>;
+    if ((all[titleKey] ?? 0) >= height) return;
+    all[titleKey] = height;
+    const keys = Object.keys(all);
+    if (keys.length > 400) delete all[keys[0]];
+    localStorage.setItem(BEST_KEY, JSON.stringify(all));
+  } catch {
+    /* not remembered */
+  }
+}
+
+export function bestHeight(titleKey: string) {
+  try {
+    return (JSON.parse(localStorage.getItem(BEST_KEY) ?? "{}") as Record<string, number>)[titleKey] ?? 0;
+  } catch {
+    return 0;
+  }
+}

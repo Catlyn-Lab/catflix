@@ -13,7 +13,14 @@ import SubtitleMaker from "./SubtitleMaker";
 import { takeVideo } from "../lib/media";
 import { cueAt, loadCues, type Cue } from "../lib/captions";
 import { isBackKey, isTouch, usesDpad } from "../lib/device";
-import { streamUrl } from "../lib/format";
+import {
+  isCinemaCopy,
+  releaseFormat,
+  rememberBest,
+  resolutionLabel,
+  resolutionName,
+  streamUrl,
+} from "../lib/format";
 import { language, matchesLanguage, t } from "../lib/i18n";
 import { directionOf, moveFocus } from "../lib/spatial";
 import {
@@ -61,6 +68,8 @@ export type PlayerProps = {
   /** Next episode to offer when this one ends. */
   next?: { season: number; episode: number; label: string } | null;
   nextHref?: string;
+  /** What the catalogue says about the copy ("HD"…), when it says anything. */
+  quality?: string | null;
 };
 
 type Panel = "quality" | "subtitles" | "audio" | "speed" | "source";
@@ -552,7 +561,13 @@ export default function Player(props: PlayerProps) {
           : props.kind === "drama"
             ? await dramaStreams(props.id, props.episodeNumber ?? 1)
             : await streams(props.type, props.id, props.seasonNumber, props.episodeNumber);
-      const usable = (fresh.sources ?? []).filter((entry) => entry.url);
+      // A source that names a better copy goes first (a cinema recording last); otherwise as listed.
+      const rank = (entry: Source) => releaseFormat(entry.quality, entry.server)?.rank ?? 5;
+      const usable = (fresh.sources ?? [])
+        .filter((entry) => entry.url)
+        .map((entry, index) => ({ entry, index }))
+        .sort((a, b) => rank(b.entry) - rank(a.entry) || a.index - b.index)
+        .map(({ entry }) => entry);
       if (!usable.length) {
         fail(t("player.noSource"));
         return;
@@ -774,6 +789,21 @@ export default function Player(props: PlayerProps) {
     return list;
   });
 
+  /** What the copy playing is: its format when the source names one, and the best picture. */
+  const copyFormat = () => releaseFormat(source()?.quality, source()?.server, props.quality)?.label ?? null;
+  const bestLevel = () => levels()[0]?.height ?? 0;
+  const copyLabel = () =>
+    [
+      copyFormat(),
+      resolutionLabel(level() >= 0 ? (hls?.levels[level()]?.height ?? 0) : autoHeight() || bestLevel()),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  createEffect(() => {
+    const height = bestLevel();
+    if (height) rememberBest(`${titleKind()}:${props.id}`, height);
+  });
+
   const options = createMemo((): Option[] => {
     switch (panel()) {
       case "quality":
@@ -788,7 +818,8 @@ export default function Player(props: PlayerProps) {
             pick: () => pickLevel(-1),
           },
           ...levels().map((entry) => ({
-            label: `${entry.height}p`,
+            label: resolutionLabel(entry.height),
+            hint: resolutionName(entry.height),
             active: level() === entry.index,
             pick: () => pickLevel(entry.index),
           })),
@@ -839,7 +870,14 @@ export default function Player(props: PlayerProps) {
       case "source":
         return (payload()?.sources ?? []).map((entry, index) => ({
           label: entry.server ?? t("player.sourceNumber", { number: index + 1 }),
-          hint: [entry.quality, entry.audio].filter(Boolean).join(" · ") || undefined,
+          hint:
+            [
+              releaseFormat(entry.quality, entry.server)?.label,
+              /^\d{3,4}p$/i.test(entry.quality ?? "") ? entry.quality : "",
+              entry.audio,
+            ]
+              .filter(Boolean)
+              .join(" · ") || undefined,
           active: source()?.url === entry.url,
           pick: () => play(entry, video.currentTime),
         }));
@@ -1212,6 +1250,11 @@ export default function Player(props: PlayerProps) {
             <p>{props.subtitle}</p>
           </Show>
         </div>
+        <Show when={copyLabel()}>
+          <span class="quality-badge" data-cinema={isCinemaCopy(copyFormat()) || undefined}>
+            {copyLabel()}
+          </span>
+        </Show>
       </div>
 
       {/* Thumb-reach transport for touch screens. */}

@@ -134,6 +134,7 @@ export function WatchEpisode() {
           title={data().show.title}
           poster={data().show.poster ?? data().show.backdrop}
           backdrop={data().show.backdrop}
+          quality={data().show.quality}
           subtitle={
             kind() === "tv"
               ? `${code(episodeNumber())} · ${(data().episode as Episode).name ?? code(episodeNumber())}`

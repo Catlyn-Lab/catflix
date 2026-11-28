@@ -3319,3 +3319,25 @@ html[data-device="tv"] .segmented button:focus-visible {
 .switch[data-on]::after {
   transform: translateX(1rem);
 }
+
+/* The copy's format and picture ("WEB-DL · 1080p"); cinema recordings in a warning colour. */
+.quality-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.55rem;
+  border-radius: 0.4rem;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text);
+  white-space: nowrap;
+}
+.quality-badge[data-cinema] {
+  border-color: rgba(255, 207, 90, 0.6);
+  color: var(--gold);
+}
+.player-bar .quality-badge {
+  margin-left: auto;
+  align-self: center;
+}

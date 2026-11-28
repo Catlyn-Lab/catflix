@@ -179,6 +179,8 @@ export type Details = {
   similar?: Item[];
   trailers?: { key: string; name?: string; type?: string }[];
   trailer?: string | null;
+  /** What the catalogue says about the copy ("HD", "WEB-DL"…), when it says anything. */
+  quality?: string | null;
 };
 
 export type Source = {
