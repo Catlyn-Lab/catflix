@@ -33,6 +33,9 @@ import {
   type TitleKind,
 } from "../lib/store";
 import { watchedSome } from "../lib/later";
+import { mayWatch } from "../lib/guest";
+import { account } from "../lib/account";
+import { SignUpWall } from "./account";
 import {
   Back,
   Captions,
@@ -1047,18 +1050,37 @@ export default function Player(props: PlayerProps) {
     }
   };
 
+  /** Guests past their three titles see the sign-up wall instead of the film. */
+  const [walled, setWalled] = createSignal(false);
+
   /** Load a stream for the current episode. */
-  const load = () => {
+  const load = async () => {
     stopCountdown();
     fallbackNoticed = false;
     setPosition(0);
     setDuration(0);
     setBuffered(0);
+    setStage("loading");
+    setMessage(t("player.finding"));
+    const wanted = key();
+    const allowed = await mayWatch(`${titleKind()}:${props.id}`);
+    if (key() !== wanted) return;
+    if (!allowed) {
+      setWalled(true);
+      return;
+    }
+    setWalled(false);
     void refetch(resumeFrom());
   };
+  // Signing in from the wall lifts it.
+  createEffect(
+    on(account, (user) => {
+      if (user && walled()) void load();
+    }),
+  );
 
   // A new episode reuses this component, so reload when the key moves.
-  createEffect(on(key, () => load()));
+  createEffect(on(key, () => void load()));
 
   // With a remote, land on the main action of whatever screen comes up.
   createEffect(
@@ -1198,6 +1220,9 @@ export default function Player(props: PlayerProps) {
         if (event.pointerType === "mouse") wake();
       }}
     >
+      <Show when={walled()}>
+        <SignUpWall onBack={leave} />
+      </Show>
       {video}
 
       <Show when={art()}>

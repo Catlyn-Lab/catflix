@@ -155,6 +155,23 @@ const MIGRATIONS = [
     fetched_at  INTEGER NOT NULL
   );
   `,
+  // 7: guests and the titles they started, for the sign-up wall (see guests.mjs).
+  `
+  CREATE TABLE guests (
+    id          INTEGER PRIMARY KEY,
+    cookie      TEXT,
+    device      TEXT,
+    fingerprint TEXT,
+    ip          TEXT,
+    user_agent  TEXT,
+    titles      TEXT NOT NULL DEFAULT '[]',
+    first_seen  INTEGER NOT NULL,
+    last_seen   INTEGER NOT NULL
+  );
+  CREATE INDEX guests_cookie ON guests(cookie);
+  CREATE INDEX guests_device ON guests(device);
+  CREATE INDEX guests_fingerprint ON guests(fingerprint, ip);
+  `,
 ];
 
 const current = db.prepare("PRAGMA user_version").get().user_version;

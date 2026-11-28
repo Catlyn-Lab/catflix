@@ -78,6 +78,12 @@ const en = {
   "later.emptyTitle": "Nothing saved yet",
   "later.emptyHint":
     "Add films and series with Watch later on their page. They leave this list once you watch them.",
+  "wall.title": "Create a free account to keep watching",
+  "wall.text": "You've watched three titles as a guest. Sign up to watch everything on Catflix.",
+  "wall.perkUnlimited": "Watch as much as you like",
+  "wall.perkSubtitles": "Subtitles translated into your language",
+  "wall.perkSync": "Your progress, Watch later and picks on every device",
+  "wall.signUp": "Sign up with Google",
   "trend.films": "Trending films on {platform}",
   "trend.series": "Trending series on {platform}",
   "trend.anime": "Trending anime this week",
@@ -89,6 +95,7 @@ const en = {
   "detail.qualityHint":
     "The copy's format when the catalogue names it, and the best picture it has played in on this device",
   "rec.top": "Top picks for you",
+  "rec.signIn": "Sign in for picks based on what you watch.",
   "rec.because": "Because you watched {title}",
   "rec.moreGenre": "More {genre}",
   "rec.moreAnime": "More anime for you",
@@ -269,6 +276,8 @@ const en = {
   "player.subtitleNotice": "Not available: only a notice from its site",
   "maker.create": "Create subtitle…",
   "maker.title": "Create a subtitle",
+  "maker.signInNeeded":
+    "Sign in to create subtitles in your language, with the translator or with AI. It's free.",
   "maker.from": "From",
   "maker.into": "Into",
   "maker.youMade": "{language} — you made this already",
@@ -363,6 +372,13 @@ const id: Record<Phrase, string> = {
   "later.emptyTitle": "Belum ada yang disimpan",
   "later.emptyHint":
     "Tambahkan film dan serial dengan tombol Tonton nanti di halamannya. Judul akan hilang dari daftar ini setelah kamu menontonnya.",
+  "wall.title": "Buat akun gratis untuk terus menonton",
+  "wall.text":
+    "Kamu sudah menonton tiga judul sebagai tamu. Daftar untuk menonton semua yang ada di Catflix.",
+  "wall.perkUnlimited": "Tonton sepuasnya",
+  "wall.perkSubtitles": "Subtitle yang diterjemahkan ke bahasamu",
+  "wall.perkSync": "Progres, Tonton nanti, dan rekomendasimu di semua perangkat",
+  "wall.signUp": "Daftar dengan Google",
   "trend.films": "Film yang sedang tren di {platform}",
   "trend.series": "Serial yang sedang tren di {platform}",
   "trend.anime": "Anime yang sedang tren minggu ini",
@@ -374,6 +390,7 @@ const id: Record<Phrase, string> = {
   "detail.qualityHint":
     "Format salinan bila katalog menyebutkannya, dan kualitas gambar terbaik yang pernah diputar di perangkat ini",
   "rec.top": "Pilihan teratas untukmu",
+  "rec.signIn": "Masuk untuk mendapatkan rekomendasi dari tontonanmu.",
   "rec.because": "Karena kamu menonton {title}",
   "rec.moreGenre": "Lebih banyak {genre}",
   "rec.moreAnime": "Anime lain untukmu",
@@ -554,6 +571,7 @@ const id: Record<Phrase, string> = {
   "player.subtitleNotice": "Tidak tersedia: hanya berisi pemberitahuan dari situsnya",
   "maker.create": "Buat subtitle…",
   "maker.title": "Buat subtitle",
+  "maker.signInNeeded": "Masuk untuk membuat subtitle dalam bahasamu, dengan penerjemah atau AI. Gratis.",
   "maker.from": "Dari",
   "maker.into": "Ke",
   "maker.youMade": "{language} — sudah Anda buat",

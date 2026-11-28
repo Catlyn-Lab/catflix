@@ -333,3 +333,54 @@ export function SignInGate() {
     </div>
   );
 }
+
+/**
+ * Shown to a guest who has watched their three titles and opens a new one: a free account to
+ * keep watching. It cannot be closed; going back is always possible.
+ */
+export function SignUpWall(props: { onBack: () => void }) {
+  let button: HTMLButtonElement | undefined;
+  onMount(() => button?.focus());
+
+  return (
+    <div class="dialog-scrim gate signup-wall">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="wall-title">
+        <Cat class="dialog-mark" />
+        <h2 id="wall-title">{t("wall.title")}</h2>
+        <p>{t("wall.text")}</p>
+        <ul class="wall-perks">
+          <li>{t("wall.perkUnlimited")}</li>
+          <li>{t("wall.perkSubtitles")}</li>
+          <li>{t("wall.perkSync")}</li>
+        </ul>
+        <Show
+          when={!signingIn()}
+          fallback={
+            <>
+              <State spinner>{t("account.waiting")}</State>
+              <button class="btn btn-ghost" onClick={cancelSignIn}>
+                {t("account.cancel")}
+              </button>
+            </>
+          }
+        >
+          <button
+            class="btn btn-primary google-btn"
+            ref={button}
+            disabled={!canSignIn()}
+            onClick={() => void signIn()}
+          >
+            <GoogleMark />
+            {t("wall.signUp")}
+          </button>
+          <button class="btn btn-ghost" onClick={() => void signIn()} disabled={!canSignIn()}>
+            {t("account.signIn")}
+          </button>
+        </Show>
+        <button class="link-btn wall-back" onClick={() => props.onBack()}>
+          {t("common.back")}
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -64,7 +64,6 @@ export const config = {
   translators: list(env.TRANSLATORS || "google,mymemory"),
   googleTranslateUrl: env.GOOGLE_TRANSLATE_URL ?? "",
   myMemoryUrl: env.MYMEMORY_URL ?? "",
-  guestJobsPerHour: number(env.GUEST_SUBTITLE_JOBS_PER_HOUR, 6),
 
   ai: {
     baseUrl: trimSlash(env.AI_BASE_URL),

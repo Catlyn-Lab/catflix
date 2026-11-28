@@ -134,113 +134,131 @@ export default function SubtitleMaker(props: {
   };
 
   return (
-    <div class="maker">
-      <h3>{t("maker.title")}</h3>
-
-      <label class="maker-field">
-        <span>{t("maker.from")}</span>
-        <select value={source()} onChange={(event) => setSource(Number(event.currentTarget.value))}>
-          <For each={props.sources}>
-            {(entry, index) => <option value={index()}>{props.sourceName(entry)}</option>}
-          </For>
-        </select>
-      </label>
-
-      <label class="maker-field">
-        <span>{t("maker.into")}</span>
-        <select value={target()} onChange={(event) => setTarget(event.currentTarget.value)}>
-          <For each={options()?.languages ?? []}>
-            {(entry) => (
-              <option
-                value={entry.code}
-                selected={entry.code === target()}
-                disabled={taken(entry.code, entry.name)}
-              >
-                {taken(entry.code, entry.name) ? takenLabel(entry.code, entry.name) : entry.name}
-              </option>
-            )}
-          </For>
-        </select>
-      </label>
-
-      <div class="maker-field" role="radiogroup" aria-label={t("maker.how")}>
-        <span>{t("maker.how")}</span>
-        <div class="maker-choices">
-          <button
-            role="radio"
-            aria-checked={method() === "translate"}
-            data-active={method() === "translate" || undefined}
-            onClick={() => setMethod("translate")}
-          >
-            <strong>{t("maker.translator")}</strong>
-            <small>{t("maker.translatorHint")}</small>
-          </button>
-          <button
-            role="radio"
-            aria-checked={method() === "ai"}
-            data-active={method() === "ai" || undefined}
-            disabled={!options()?.ai || (!account() && !canSignIn())}
-            onClick={pickAi}
-          >
-            <strong>{t("maker.ai")}</strong>
-            <small>{aiHint()}</small>
-          </button>
+    <Show
+      when={account()}
+      fallback={
+        <div class="maker">
+          <h3>{t("maker.title")}</h3>
+          <p class="maker-note">{t("maker.signInNeeded")}</p>
+          <div class="maker-actions">
+            <button class="btn btn-ghost" onClick={props.onBack}>
+              {t("maker.back")}
+            </button>
+            <button class="btn btn-primary" disabled={!canSignIn()} onClick={() => void signIn()}>
+              {t("account.signIn")}
+            </button>
+          </div>
         </div>
-      </div>
+      }
+    >
+      <div class="maker">
+        <h3>{t("maker.title")}</h3>
 
-      <Show when={method() === "ai"}>
-        <div class="maker-field" role="radiogroup" aria-label={t("maker.tone")}>
-          <span>{t("maker.tone")}</span>
-          <div class="filters maker-tones">
-            <For each={options()?.tones ?? []}>
+        <label class="maker-field">
+          <span>{t("maker.from")}</span>
+          <select value={source()} onChange={(event) => setSource(Number(event.currentTarget.value))}>
+            <For each={props.sources}>
+              {(entry, index) => <option value={index()}>{props.sourceName(entry)}</option>}
+            </For>
+          </select>
+        </label>
+
+        <label class="maker-field">
+          <span>{t("maker.into")}</span>
+          <select value={target()} onChange={(event) => setTarget(event.currentTarget.value)}>
+            <For each={options()?.languages ?? []}>
               {(entry) => (
-                <button
-                  role="radio"
-                  aria-checked={tone() === entry}
-                  data-active={tone() === entry || undefined}
-                  disabled={toneTaken(entry)}
-                  title={toneTaken(entry) ? t("maker.toneMade") : undefined}
-                  onClick={() => setTone(entry)}
+                <option
+                  value={entry.code}
+                  selected={entry.code === target()}
+                  disabled={taken(entry.code, entry.name)}
                 >
-                  {t(TONE_LABEL[entry])}
-                </button>
+                  {taken(entry.code, entry.name) ? takenLabel(entry.code, entry.name) : entry.name}
+                </option>
               )}
             </For>
+          </select>
+        </label>
+
+        <div class="maker-field" role="radiogroup" aria-label={t("maker.how")}>
+          <span>{t("maker.how")}</span>
+          <div class="maker-choices">
+            <button
+              role="radio"
+              aria-checked={method() === "translate"}
+              data-active={method() === "translate" || undefined}
+              onClick={() => setMethod("translate")}
+            >
+              <strong>{t("maker.translator")}</strong>
+              <small>{t("maker.translatorHint")}</small>
+            </button>
+            <button
+              role="radio"
+              aria-checked={method() === "ai"}
+              data-active={method() === "ai" || undefined}
+              disabled={!options()?.ai || (!account() && !canSignIn())}
+              onClick={pickAi}
+            >
+              <strong>{t("maker.ai")}</strong>
+              <small>{aiHint()}</small>
+            </button>
           </div>
-          <Show when={tone() === "custom"}>
-            <input
-              class="maker-input"
-              type="text"
-              maxLength={160}
-              placeholder={t("maker.customPlaceholder")}
-              value={custom()}
-              onInput={(event) => setCustom(event.currentTarget.value)}
-            />
-          </Show>
         </div>
-      </Show>
 
-      <Show when={error()}>
-        <p class="maker-error">{error()}</p>
-      </Show>
+        <Show when={method() === "ai"}>
+          <div class="maker-field" role="radiogroup" aria-label={t("maker.tone")}>
+            <span>{t("maker.tone")}</span>
+            <div class="filters maker-tones">
+              <For each={options()?.tones ?? []}>
+                {(entry) => (
+                  <button
+                    role="radio"
+                    aria-checked={tone() === entry}
+                    data-active={tone() === entry || undefined}
+                    disabled={toneTaken(entry)}
+                    title={toneTaken(entry) ? t("maker.toneMade") : undefined}
+                    onClick={() => setTone(entry)}
+                  >
+                    {t(TONE_LABEL[entry])}
+                  </button>
+                )}
+              </For>
+            </div>
+            <Show when={tone() === "custom"}>
+              <input
+                class="maker-input"
+                type="text"
+                maxLength={160}
+                placeholder={t("maker.customPlaceholder")}
+                value={custom()}
+                onInput={(event) => setCustom(event.currentTarget.value)}
+              />
+            </Show>
+          </div>
+        </Show>
 
-      <div class="maker-actions">
-        <button class="btn btn-ghost" onClick={props.onBack}>
-          {t("maker.back")}
-        </button>
-        <button
-          class="btn btn-primary"
-          disabled={
-            busy() ||
-            !props.sources.length ||
-            !target() ||
-            (method() === "ai" && tone() === "custom" && !custom().trim())
-          }
-          onClick={() => void create()}
-        >
-          {busy() ? t("common.loading") : t("maker.start")}
-        </button>
+        <Show when={error()}>
+          <p class="maker-error">{error()}</p>
+        </Show>
+
+        <div class="maker-actions">
+          <button class="btn btn-ghost" onClick={props.onBack}>
+            {t("maker.back")}
+          </button>
+          <button
+            class="btn btn-primary"
+            disabled={
+              busy() ||
+              !props.sources.length ||
+              !target() ||
+              (method() === "ai" && tone() === "custom" && !custom().trim())
+            }
+            onClick={() => void create()}
+          >
+            {busy() ? t("common.loading") : t("maker.start")}
+          </button>
+        </div>
       </div>
-    </div>
+    </Show>
   );
 }

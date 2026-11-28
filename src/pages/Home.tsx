@@ -9,7 +9,7 @@ import { laterItems } from "../lib/later";
 import Hero from "../components/Hero";
 import { trendingFor, type TrendRow } from "../lib/trending";
 import { recommendations, type RecRow } from "../lib/recommend";
-import { account } from "../lib/account";
+import { account, canSignIn, signIn } from "../lib/account";
 import { phraseOr, t } from "../lib/i18n";
 import { Empty, href, Play, Rail, SkeletonRails, Star, State, Translated } from "../components/ui";
 
@@ -131,6 +131,14 @@ export default function Home() {
             <Rail heading={t("home.continue")} items={resume()} />
           </Show>
           <For each={picks.latest ?? []}>{(row) => <Rail heading={row.heading} items={row.items} />}</For>
+          <Show when={!account() && canSignIn() && resume().length}>
+            <div class="picks-invite">
+              <p>{t("rec.signIn")}</p>
+              <button class="btn btn-ghost" onClick={() => void signIn()}>
+                {t("account.signIn")}
+              </button>
+            </div>
+          </Show>
           <Show when={laterItems().length}>
             <Rail heading={t("later.title")} items={laterItems()} />
           </Show>
