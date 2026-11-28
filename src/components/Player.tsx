@@ -308,7 +308,15 @@ export default function Player(props: PlayerProps) {
     // hls.js only for playlists; a plain MP4 file goes straight to the video element.
     const isPlaylist = chosen.type === "hls" || /\.m3u8(\?|$)/i.test(chosen.url);
     if (isPlaylist && Hls.isSupported()) {
-      const stream = new Hls({ enableWorker: true, maxBufferLength: 40, backBufferLength: 30 });
+      // Subtitles are Catflix's own (drawn over the picture, mirrored into one native track): the
+      // stream's subtitle and caption tracks are not turned into text tracks the browser could show.
+      const stream = new Hls({
+        enableWorker: true,
+        maxBufferLength: 40,
+        backBufferLength: 30,
+        renderTextTracksNatively: false,
+        enableCEA708Captions: false,
+      });
       hls = stream;
       let parsed = false;
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -682,9 +690,34 @@ export default function Player(props: PlayerProps) {
       nativeTrack.addCue(new VTTCue(Math.max(0, start), cue.end + offset, cue.text));
     }
   });
-  createEffect(() => {
-    if (nativeTrack) nativeTrack.mode = videoFullscreen() && cues().length ? "showing" : "hidden";
-  });
+  /**
+   * Picture in picture leaves the page behind too, so the same native track is shown there. The
+   * browser may also switch on a track of its own choosing when the video leaves the page (WebKit
+   * picks one in the system language, usually English) and leave it on afterwards, drawn on top of
+   * Catflix's own layer: every track other than Catflix's is kept off, whenever the list changes.
+   */
+  const [pip, setPip] = createSignal(false);
+  const checkPip = () => {
+    const own = video as HTMLVideoElement & { webkitPresentationMode?: string };
+    setPip(document.pictureInPictureElement === video || own.webkitPresentationMode === "picture-in-picture");
+  };
+  for (const type of ["enterpictureinpicture", "leavepictureinpicture", "webkitpresentationmodechanged"]) {
+    video.addEventListener(type, () => setTimeout(checkPip, 0));
+  }
+  const outside = () => videoFullscreen() || pip();
+  const settleTracks = () => {
+    const wanted = outside() && cues().length ? "showing" : "hidden";
+    for (const entry of Array.from(video.textTracks)) {
+      if (entry === nativeTrack) {
+        if (entry.mode !== wanted) entry.mode = wanted;
+      } else if (entry.mode !== "disabled") {
+        entry.mode = "disabled";
+      }
+    }
+  };
+  video.textTracks.addEventListener("change", settleTracks);
+  video.textTracks.addEventListener("addtrack", settleTracks);
+  createEffect(settleTracks);
 
   const toggleFullscreen = () => {
     if (document.fullscreenElement) {

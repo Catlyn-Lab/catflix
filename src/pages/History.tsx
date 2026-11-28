@@ -2,7 +2,7 @@ import { createResource, For, Show } from "solid-js";
 import type { Item } from "../lib/api";
 import { account, call, canSignIn, signIn } from "../lib/account";
 import { t } from "../lib/i18n";
-import { recent } from "../lib/store";
+import { watchedTitles } from "../lib/store";
 import { Card, Empty, SkeletonGrid } from "../components/ui";
 
 type Row = { titleKey: string; title?: string | null; poster?: string | null; watchedAt: number };
@@ -16,28 +16,14 @@ const toItem = (row: Row): Item | null => {
   return { id, type, title: row.title, image: row.poster ?? null };
 };
 
-/** A guest's history: the titles watched on this device, newest first. */
-const localRows = (): Row[] => {
-  const rows = new Map<string, Row>();
-  for (const { type, id, record } of recent()) {
-    const parts = id.split(":");
-    const titleKey =
-      type === "movie"
-        ? `movie:${id}`
-        : parts[0] === "anime" || parts[0] === "drama"
-          ? `${parts[0]}:${parts[1]}`
-          : `tv:${parts[0]}`;
-    if (!rows.has(titleKey)) {
-      rows.set(titleKey, {
-        titleKey,
-        title: record.title,
-        poster: record.poster,
-        watchedAt: record.updatedAt,
-      });
-    }
-  }
-  return [...rows.values()];
-};
+/** A guest's history: the titles watched on this device, finished ones too, newest first. */
+const localRows = (): Row[] =>
+  watchedTitles().map((entry) => ({
+    titleKey: `${entry.kind}:${entry.id}`,
+    title: entry.title,
+    poster: entry.poster,
+    watchedAt: entry.updatedAt,
+  }));
 
 export default function History() {
   // Keyed by an object so guests (no id) still get their local history.

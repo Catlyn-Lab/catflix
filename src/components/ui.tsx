@@ -209,6 +209,7 @@ export function href(item: { type: string; id: string }) {
 
 export function Card(props: { item: Item }) {
   const progress = () => {
+    if (props.item.progress !== undefined) return Math.max(2, Math.min(100, Math.round(props.item.progress)));
     const record = getProgress(props.item.type, props.item.id);
     return record && record.durationSeconds > 0
       ? Math.min(100, Math.round((record.positionSeconds / record.durationSeconds) * 100))
@@ -217,6 +218,7 @@ export function Card(props: { item: Item }) {
   const score = () => rating(props.item.rating);
   const meta = () =>
     [
+      props.item.note,
       year(props.item.year),
       props.item.type === "movie"
         ? t("common.film")
@@ -231,7 +233,7 @@ export function Card(props: { item: Item }) {
   const [broken, setBroken] = createSignal(false);
 
   return (
-    <A class="card" href={href(props.item)}>
+    <A class="card" href={props.item.link ?? href(props.item)}>
       <div class="art">
         <Show
           when={props.item.image && !broken()}
