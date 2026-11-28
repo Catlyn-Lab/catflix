@@ -80,4 +80,6 @@ export const config = {
 };
 
 export const googleReady = () => Boolean(config.google.clientId && config.google.clientSecret);
-export const aiReady = () => Boolean(config.ai.baseUrl && config.ai.model);
+// Anthropic needs a key; a local OpenAI-compatible server may not.
+export const aiReady = () =>
+  Boolean(config.ai.baseUrl && config.ai.model && (config.ai.provider !== "anthropic" || config.ai.apiKey));
