@@ -25,6 +25,8 @@ import { genreName, language, seasonName, t } from "../lib/i18n";
 import { Card, Check, Empty, notify, Play, Plus, Star, State, Translated } from "../components/ui";
 import { addLater, isLater, removeLater } from "../lib/later";
 import { ShareDialog, ShareIcon } from "../components/Share";
+import { DownloadButton, DownloadSeason } from "../components/Download";
+import type { DownloadTarget } from "../lib/downloads";
 
 type TitleType = MediaType | ExtraType;
 type Props = { type: TitleType; id: string };
@@ -117,6 +119,21 @@ export default function Detail(props: Props) {
   const watchedEpisode = (episode: Episode) =>
     getProgress("episode", `${series()}:${episode.season_number}:${episode.episode_number}`);
   const [sharing, setSharing] = createSignal(false);
+  /** What a download of this film, or one of its episodes, is. */
+  const downloadTarget = (item: Details, episode?: Episode): DownloadTarget => ({
+    kind: props.type === "movie" ? "movie" : props.type,
+    titleId: props.id,
+    season: episode?.season_number,
+    episode: episode?.episode_number,
+    title: item.title,
+    label: episode
+      ? props.type === "tv"
+        ? `${episodeLabel(episode.season_number, episode.episode_number)}${episode.name ? ` · ${episode.name}` : ""}`
+        : t("detail.episode", { number: episode.episode_number })
+      : undefined,
+    poster: item.poster ?? item.backdrop,
+    backdrop: item.backdrop,
+  });
   /** The copy's format when the catalogue names one, and the best picture it has played in here. */
   const copyBadge = () => {
     const best = bestHeight(`${props.type}:${props.id}`);
@@ -342,45 +359,57 @@ export default function Detail(props: Props) {
                     fallback={<State spinner>{t("detail.loadingEpisodes")}</State>}
                   >
                     <Show when={episodesList()?.length} fallback={<Empty title={t("detail.noEpisodes")} />}>
+                      <DownloadSeason
+                        targets={(episodesList() ?? []).map((episode) => downloadTarget(item(), episode))}
+                        runtime={item().runtime}
+                      />
                       <div class="episodes">
                         <For each={episodesList()!}>
                           {(episode) => {
                             const watched = () => watchedEpisode(episode);
                             return (
-                              <button class="episode" onClick={() => play(episode)}>
-                                <div class="still">
-                                  <Show when={episode.still}>
-                                    <img src={episode.still!} alt="" loading="lazy" decoding="async" />
-                                  </Show>
-                                  <span class="still-play">
-                                    <Play />
-                                  </span>
-                                  <Show when={watched()}>
-                                    <div class="progress">
-                                      <i style={{ width: `${percent(watched()!)}%` }} />
-                                    </div>
-                                  </Show>
-                                </div>
-                                <div class="episode-text">
-                                  <div class="code">
-                                    {t("detail.episode", { number: episode.episode_number })}
+                              <div class="episode-row">
+                                <button class="episode" onClick={() => play(episode)}>
+                                  <div class="still">
+                                    <Show when={episode.still}>
+                                      <img src={episode.still!} alt="" loading="lazy" decoding="async" />
+                                    </Show>
+                                    <span class="still-play">
+                                      <Play />
+                                    </span>
                                     <Show when={watched()}>
-                                      <span class="watched">
-                                        {" "}
-                                        · {t("detail.watched", { percent: percent(watched()!) })}
-                                      </span>
+                                      <div class="progress">
+                                        <i style={{ width: `${percent(watched()!)}%` }} />
+                                      </div>
                                     </Show>
                                   </div>
-                                  <strong>
-                                    {episode.name || t("detail.episode", { number: episode.episode_number })}
-                                  </strong>
-                                  <Show when={episode.overview}>
-                                    <p>
-                                      <Translated text={episode.overview} />
-                                    </p>
-                                  </Show>
-                                </div>
-                              </button>
+                                  <div class="episode-text">
+                                    <div class="code">
+                                      {t("detail.episode", { number: episode.episode_number })}
+                                      <Show when={watched()}>
+                                        <span class="watched">
+                                          {" "}
+                                          · {t("detail.watched", { percent: percent(watched()!) })}
+                                        </span>
+                                      </Show>
+                                    </div>
+                                    <strong>
+                                      {episode.name ||
+                                        t("detail.episode", { number: episode.episode_number })}
+                                    </strong>
+                                    <Show when={episode.overview}>
+                                      <p>
+                                        <Translated text={episode.overview} />
+                                      </p>
+                                    </Show>
+                                  </div>
+                                </button>
+                                <DownloadButton
+                                  target={downloadTarget(item(), episode)}
+                                  runtime={item().runtime}
+                                  compact
+                                />
+                              </div>
                             );
                           }}
                         </For>

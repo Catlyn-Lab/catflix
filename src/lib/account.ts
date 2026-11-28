@@ -58,6 +58,8 @@ export async function call(path: string, init: RequestInit = {}) {
   return fetch(backendUrl(path), { ...init, headers, credentials: "include" });
 }
 
+const USER_KEY = "catflix:user";
+
 /** Ask the server who is signed in. */
 export async function loadAccount() {
   try {
@@ -72,8 +74,17 @@ export async function loadAccount() {
     if (response.status === 401 && localStorage.getItem(TOKEN_KEY)) localStorage.removeItem(TOKEN_KEY);
     setStatus("ready");
     setAccount(response.ok ? payload.user : null);
+    if (response.ok && payload.user) localStorage.setItem(USER_KEY, JSON.stringify(payload.user));
+    else localStorage.removeItem(USER_KEY);
   } catch {
+    // No connection: the viewer who was signed in here stays signed in, so downloads still play.
     setStatus("offline");
+    try {
+      const known = JSON.parse(localStorage.getItem(USER_KEY) ?? "null") as User | null;
+      if (known) setAccount(known);
+    } catch {
+      /* stays a guest */
+    }
   }
 }
 
@@ -182,5 +193,6 @@ export const cancelSignIn = () => setWaiting(false);
 export async function signOut() {
   await call("/auth/logout", { method: "POST" }).catch(() => null);
   localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
   setAccount(null);
 }

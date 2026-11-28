@@ -173,6 +173,9 @@ export function AccountButton() {
             <A class="account-row" href="/watch-later" role="menuitem" onClick={() => setOpen(false)}>
               {t("later.title")}
             </A>
+            <A class="account-row" href="/downloads" role="menuitem" onClick={() => setOpen(false)}>
+              {t("downloads.title")}
+            </A>
             <button
               class="account-row"
               role="menuitem"

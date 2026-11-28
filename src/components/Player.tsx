@@ -34,6 +34,7 @@ import {
 } from "../lib/store";
 import { watchedSome } from "../lib/later";
 import { mayWatch } from "../lib/guest";
+import { downloadId, offlineCopy, offlineSource, OfflineLoader } from "../lib/downloads";
 import { track as trackEvent } from "../lib/analytics";
 import { account } from "../lib/account";
 import { SignUpWall } from "./account";
@@ -199,6 +200,16 @@ export default function Player(props: PlayerProps) {
     const [type, ...rest] = key().split(":");
     return getProgress(type, rest.join(":"))?.positionSeconds ?? 0;
   });
+  /** Playing a downloaded copy. */
+  const [offline, setOffline] = createSignal(false);
+  const downloadKey = () =>
+    downloadId({
+      kind: titleKind(),
+      titleId: props.id,
+      season: props.seasonNumber,
+      episode: props.episodeNumber,
+    });
+
   /** The title as lists know it: a film, or a series from one of the catalogues. */
   const titleKind = (): TitleKind => (props.type === "movie" ? "movie" : (props.kind ?? "tv"));
   const remember = (position: number, total: number) => {
@@ -348,6 +359,8 @@ export default function Player(props: PlayerProps) {
         backBufferLength: 30,
         renderTextTracksNatively: false,
         enableCEA708Captions: false,
+        // Reads downloaded copies (offline:// addresses); everything else loads as usual.
+        loader: OfflineLoader as unknown as typeof Hls.DefaultConfig.loader,
       });
       hls = stream;
       let parsed = false;
@@ -561,6 +574,31 @@ export default function Player(props: PlayerProps) {
     setCues([]);
     setCaption("");
     setMessage(t("player.finding"));
+    // A downloaded copy plays from the device: no connection needed, no data used.
+    const copy = offlineCopy(downloadKey());
+    if (copy) {
+      try {
+        const local = await offlineSource(copy);
+        tried.clear();
+        fetchedAt = from;
+        const fresh: Streams = {
+          success: true,
+          provider: "offline",
+          sources: [local.source],
+          subtitles: local.subtitles,
+        };
+        setPayload(fresh);
+        setOffline(true);
+        play(local.source, from);
+        setSubtitles(local.subtitles);
+        const auto = preferredCaption(local.subtitles);
+        if (auto >= 0) pickTrack(auto, false);
+        return;
+      } catch {
+        /* the stored copy is damaged: stream it instead */
+      }
+    }
+    setOffline(false);
     // Asian drama may use subtitles from subtitle services instead (the server's DRAMA_SUBTITLES).
     const alternative =
       props.kind === "drama"

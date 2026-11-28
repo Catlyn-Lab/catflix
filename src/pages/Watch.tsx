@@ -1,6 +1,7 @@
 import { useParams } from "@solidjs/router";
 import { createResource, Show } from "solid-js";
-import { details, season, type Episode } from "../lib/api";
+import { details, season, type Details, type Episode } from "../lib/api";
+import { downloadId, offlineCopy } from "../lib/downloads";
 import {
   animeDetails,
   animeEpisodes,
@@ -47,9 +48,23 @@ export function WatchMovie() {
   const [found] = createResource(
     () => params.id,
     async (id) => {
-      const item = await details("movie", id);
-      recordTitle("movie", id, item);
-      return item;
+      try {
+        const item = await details("movie", id);
+        recordTitle("movie", id, item);
+        return item;
+      } catch (error) {
+        // No connection: a downloaded copy still plays, with what was saved about it.
+        const copy = offlineCopy(downloadId({ kind: "movie", titleId: id }));
+        if (!copy) throw error;
+        return {
+          success: true,
+          id,
+          title: copy.title,
+          type: "movie",
+          poster: copy.poster,
+          backdrop: copy.backdrop,
+        } as Details;
+      }
     },
   );
 
@@ -104,10 +119,43 @@ export function WatchEpisode() {
     // The episode is part of the key: moving to the next one must refresh its name and what follows.
     () => ({ id: params.seriesId, season: seasonNumber(), episode: episodeNumber() }),
     async (query) => {
-      const [show, current] = await Promise.all([
+      const target = { kind: kind(), titleId: query.id, season: query.season };
+      const copy = offlineCopy(downloadId({ ...target, episode: query.episode }));
+      const loaded = await Promise.all([
         loadShow(kind(), query.id),
         loadEpisodes(kind(), query.id, query.season),
-      ]);
+      ]).catch((error) => {
+        if (!copy) throw error;
+        return null;
+      });
+      if (!loaded) {
+        // No connection: the downloaded episode plays; "next" is the next downloaded one.
+        const nextCopy = offlineCopy(downloadId({ ...target, episode: query.episode + 1 }));
+        return {
+          show: {
+            success: true,
+            id: query.id,
+            title: copy!.title,
+            type: kind(),
+            poster: copy!.poster,
+            backdrop: copy!.backdrop,
+          } as Details,
+          episode: {
+            id: query.episode,
+            episode_number: query.episode,
+            season_number: query.season,
+            name: copy!.label,
+          } as Episode,
+          next: nextCopy
+            ? ({
+                id: query.episode + 1,
+                episode_number: query.episode + 1,
+                season_number: query.season,
+              } as Episode)
+            : undefined,
+        };
+      }
+      const [show, current] = loaded;
       const episodes = current.episodes ?? [];
       const episode = episodes.find((entry) => entry.episode_number === query.episode);
       if (!episode) throw new Error(`episode ${query.episode} is not listed`);

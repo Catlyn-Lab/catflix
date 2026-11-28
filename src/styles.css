@@ -3408,3 +3408,187 @@ html[data-device="tv"] .segmented button:focus-visible {
   margin: 0;
   color: var(--text-dim);
 }
+
+/* ---------- downloads ---------- */
+
+.episode-row {
+  position: relative;
+}
+.episode-row .download-mini {
+  position: absolute;
+  top: 0.9rem;
+  right: 0.9rem;
+}
+.download-mini {
+  width: 2.4rem;
+  height: 2.4rem;
+  background: rgba(9, 8, 15, 0.7);
+  border: 1px solid var(--ink-line);
+}
+.download-mini[data-state="done"] {
+  color: var(--accent-soft);
+}
+.download-ring {
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--p, 0%), var(--ink-line) 0);
+  mask: radial-gradient(circle, transparent 42%, #000 44%);
+  -webkit-mask: radial-gradient(circle, transparent 42%, #000 44%);
+}
+a.btn .download-ring {
+  flex: none;
+}
+.season-download {
+  margin: 0 0 1rem;
+}
+
+.quality-list {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.quality-option {
+  display: grid;
+  grid-template-columns: 5rem 1fr auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.9rem;
+  border: 1px solid var(--ink-line);
+  background: var(--ink-high);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.quality-option:hover:not(:disabled),
+.quality-option:focus-visible {
+  border-color: var(--accent);
+}
+.quality-option:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.quality-option span {
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+.quality-size {
+  font-variant-numeric: tabular-nums;
+}
+.quality-note {
+  margin: 1rem 0 0;
+  color: var(--text-faint);
+  font-size: 0.88rem;
+}
+
+.downloads-pref {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+.downloads-pref select {
+  min-height: 2.5rem;
+  padding: 0 0.8rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--ink-line);
+  background: var(--ink-raised);
+  color: var(--text);
+  font: inherit;
+}
+
+.download-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.download-row {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem;
+  border-radius: 1rem;
+  background: var(--ink-raised);
+  border: 1px solid transparent;
+}
+.download-row:focus-within {
+  border-color: var(--ink-line);
+}
+.download-art {
+  position: relative;
+  width: 5.5rem;
+  aspect-ratio: 2 / 3;
+  padding: 0;
+  border: 0;
+  border-radius: 0.6rem;
+  overflow: hidden;
+  background: var(--ink-high);
+  cursor: pointer;
+}
+.download-art:disabled {
+  cursor: default;
+}
+.download-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.download-art .still-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.download-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.download-text strong,
+.download-text span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.download-text span {
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+.download-text small {
+  color: var(--text-faint);
+  font-size: 0.82rem;
+}
+.download-row[data-state="failed"] small {
+  color: var(--accent-soft);
+}
+.progress.download-bar {
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  margin-top: 0.4rem;
+}
+.download-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+@media (max-width: 560px) {
+  .download-row {
+    grid-template-columns: 4rem minmax(0, 1fr);
+  }
+  .download-art {
+    width: 4rem;
+  }
+  .download-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}
