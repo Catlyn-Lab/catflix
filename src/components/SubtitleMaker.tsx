@@ -15,6 +15,7 @@ const TONE_LABEL: Record<Tone, Phrase> = {
 };
 
 export default function SubtitleMaker(props: {
+  title?: { kind: string; id: string; season?: number; episode?: number };
   /** The title's own subtitles (generated ones are not offered as a source). */
   sources: Subtitle[];
   /** Every subtitle the title has now, its own and generated: their languages can't be made again. */
@@ -124,6 +125,7 @@ export default function SubtitleMaker(props: {
         method: method(),
         tone: method() === "ai" ? tone() : undefined,
         customTone: method() === "ai" && tone() === "custom" ? custom() : undefined,
+        title: props.title,
       });
       props.onCreated(made);
     } catch (reason) {

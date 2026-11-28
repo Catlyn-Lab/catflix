@@ -45,6 +45,8 @@ export async function createSubtitle(request: {
   method: "translate" | "ai";
   tone?: Tone;
   customTone?: string;
+  /** Which title the subtitle belongs to: the server checks the file is one of its own. */
+  title?: { kind: string; id: string; season?: number; episode?: number };
 }) {
   const response = await call("/subtitles", { method: "POST", body: JSON.stringify(request) });
   // This viewer already made this one (perhaps in another tab): use it.
