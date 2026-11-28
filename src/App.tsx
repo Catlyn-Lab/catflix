@@ -7,8 +7,9 @@ import Drama from "./pages/Drama";
 import History from "./pages/History";
 import WatchLater from "./pages/WatchLater";
 import { AccountButton, SignInGate } from "./components/account";
-import { account, accountStatus, loadAccount, needsAccount } from "./lib/account";
+import { account, accountStatus, loadAccount, needsAccount, onAccount } from "./lib/account";
 import { startSync } from "./lib/sync";
+import { startAnalytics, track } from "./lib/analytics";
 import { installMediaApproval } from "./lib/media";
 import SearchPage from "./pages/Search";
 import Detail from "./pages/Detail";
@@ -53,6 +54,13 @@ function Shell(props: RouteSectionProps) {
   onMount(() => {
     installMediaApproval();
     startSync();
+    startAnalytics();
+    let known: boolean | null = null;
+    onAccount((user) => {
+      // The first answer is who was already signed in; later ones are sign-ins and sign-outs.
+      if (known !== null && known !== Boolean(user)) track(user ? "sign_in" : "sign_out");
+      known = Boolean(user);
+    });
     void loadAccount();
 
     // Reuse the remembered API host early so playback is not delayed.
@@ -85,6 +93,12 @@ function Shell(props: RouteSectionProps) {
         setScrolled(false);
       },
       { defer: true },
+    ),
+  );
+  createEffect(
+    on(
+      () => location.pathname,
+      (path) => track("page_view", { path }),
     ),
   );
 

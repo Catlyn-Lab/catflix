@@ -34,6 +34,7 @@ import {
 } from "../lib/store";
 import { watchedSome } from "../lib/later";
 import { mayWatch } from "../lib/guest";
+import { track as trackEvent } from "../lib/analytics";
 import { account } from "../lib/account";
 import { SignUpWall } from "./account";
 import {
@@ -242,6 +243,7 @@ export default function Player(props: PlayerProps) {
   const fail = (reason: string) => {
     setStage("error");
     setMessage(reason);
+    trackEvent("playback_error", { ...analyticsBase(), message: reason.slice(0, 200) });
   };
 
   const stopCountdown = () => {
@@ -281,6 +283,7 @@ export default function Player(props: PlayerProps) {
   const giveUpOn = (broken: Source, at: number) => {
     if (source()?.url !== broken.url) return;
     tried.add(broken.url);
+    trackEvent("source_failover", { ...analyticsBase(), at: Math.round(at) });
     const next = (payload()?.sources ?? []).find((entry) => entry.url && !tried.has(entry.url));
     if (next) {
       play(next, at);
@@ -510,6 +513,12 @@ export default function Player(props: PlayerProps) {
     if (byViewer) {
       wantedCaption = entry ? captionName(entry) : "";
       savePrefs({ subtitlesOff: !entry });
+      if (entry)
+        trackEvent("subtitle_on", {
+          ...analyticsBase(),
+          language: entry.lang ?? entry.language ?? captionName(entry),
+          generated: entry.generated?.method ?? null,
+        });
     }
     if (!entry) return;
     loadCues(entry.url, Boolean(entry.generated))
@@ -649,6 +658,10 @@ export default function Player(props: PlayerProps) {
 
   const pickLevel = (index: number) => {
     setLevel(index);
+    trackEvent("quality_change", {
+      ...analyticsBase(),
+      height: index >= 0 ? (hls?.levels[index]?.height ?? null) : "auto",
+    });
     if (hls) hls.currentLevel = index;
   };
 
@@ -755,6 +768,7 @@ export default function Player(props: PlayerProps) {
   createEffect(settleTracks);
 
   const toggleFullscreen = () => {
+    if (!document.fullscreenElement) trackEvent("fullscreen_enter", analyticsBase());
     if (document.fullscreenElement) {
       void document.exitFullscreen();
     } else if (root.requestFullscreen) {
@@ -769,6 +783,7 @@ export default function Player(props: PlayerProps) {
   };
 
   const togglePip = () => {
+    if (!document.pictureInPictureElement) trackEvent("pip_enter", analyticsBase());
     if (document.pictureInPictureElement) void document.exitPictureInPicture();
     else void video.requestPictureInPicture().catch(() => say(t("player.pipUnavailable"), 2600));
   };
@@ -1050,11 +1065,50 @@ export default function Player(props: PlayerProps) {
     }
   };
 
+  /* ---- analytics: one playback session per episode or film ---- */
+  let playStartedAt = 0;
+  let loadStartedAt = 0;
+  let rebuffers = 0;
+  let lastProgressAt = 0;
+  let playedFor = 0;
+  const analyticsBase = () => ({
+    title: `${titleKind()}:${props.id}`,
+    season: props.seasonNumber,
+    episode: props.episodeNumber,
+    provider: payload()?.provider,
+    source: source()?.server,
+  });
+  /** The playback session ends: how much was watched. */
+  const endPlayback = (reason: string) => {
+    if (!playStartedAt) return;
+    const total = Number.isFinite(video.duration) ? video.duration : 0;
+    trackEvent("play_end", {
+      ...analyticsBase(),
+      reason,
+      position: Math.round(video.currentTime),
+      duration: Math.round(total),
+      watchedPercent: total ? Math.round((video.currentTime / total) * 100) : null,
+      watchedSeconds: Math.round(playedFor),
+      rebuffers,
+      finished: total
+        ? isFinished(props.type === "movie" ? "movie" : "episode", {
+            positionSeconds: video.currentTime,
+            durationSeconds: total,
+          })
+        : false,
+    });
+    playStartedAt = 0;
+  };
+
   /** Guests past their three titles see the sign-up wall instead of the film. */
   const [walled, setWalled] = createSignal(false);
 
   /** Load a stream for the current episode. */
   const load = async () => {
+    endPlayback("next");
+    loadStartedAt = performance.now();
+    rebuffers = 0;
+    playedFor = 0;
     stopCountdown();
     fallbackNoticed = false;
     setPosition(0);
@@ -1067,6 +1121,7 @@ export default function Player(props: PlayerProps) {
     if (key() !== wanted) return;
     if (!allowed) {
       setWalled(true);
+      trackEvent("guest_wall", { title: `${titleKind()}:${props.id}` });
       return;
     }
     setWalled(false);
@@ -1119,6 +1174,18 @@ export default function Player(props: PlayerProps) {
       if (Number.isFinite(video.duration)) setDuration(video.duration);
     };
     const onPlay = () => {
+      if (!playStartedAt) {
+        playStartedAt = Date.now();
+        lastProgressAt = Date.now();
+        trackEvent("play_start", { ...analyticsBase(), from: Math.round(video.currentTime) });
+        if (loadStartedAt) {
+          trackEvent("first_frame", {
+            ...analyticsBase(),
+            ms: Math.round(performance.now() - loadStartedAt),
+          });
+          loadStartedAt = 0;
+        }
+      }
       setPlaying(true);
       setNeedsTap(false);
       wake();
@@ -1142,6 +1209,7 @@ export default function Player(props: PlayerProps) {
       savePrefs({ volume: video.volume, muted: video.muted });
     };
     const onEnded = () => {
+      endPlayback("ended");
       setStage("ended");
       remember(video.duration || 0, video.duration || 0);
       if (props.next && props.nextHref) {
@@ -1153,7 +1221,10 @@ export default function Player(props: PlayerProps) {
         }, 1000);
       }
     };
-    const onWaiting = () => setWaiting(true);
+    const onWaiting = () => {
+      setWaiting(true);
+      if (playStartedAt && video.currentTime > 1) rebuffers++;
+    };
     const onFlowing = () => setWaiting(false);
     const onFullscreen = () => setFullscreen(Boolean(document.fullscreenElement));
 
@@ -1174,6 +1245,17 @@ export default function Player(props: PlayerProps) {
     heartbeat = window.setInterval(() => {
       if (video.currentTime > 0 && Number.isFinite(video.duration) && !video.paused) {
         remember(video.currentTime, video.duration);
+        playedFor += 5;
+        // Every five minutes of watching, where playback stands.
+        if (Date.now() - lastProgressAt > 5 * 60_000) {
+          lastProgressAt = Date.now();
+          trackEvent("play_progress", {
+            ...analyticsBase(),
+            position: Math.round(video.currentTime),
+            duration: Math.round(video.duration),
+            rebuffers,
+          });
+        }
       }
     }, 5000);
 
@@ -1201,6 +1283,7 @@ export default function Player(props: PlayerProps) {
     clearTimeout(toastTimer);
     clearTimeout(rippleTimer);
     window.removeEventListener("keydown", onKey);
+    endPlayback("left");
     if (Number.isFinite(video.duration) && video.currentTime > 2) {
       remember(video.currentTime, video.duration);
     }

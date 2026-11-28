@@ -172,6 +172,43 @@ const MIGRATIONS = [
   CREATE INDEX guests_device ON guests(device);
   CREATE INDEX guests_fingerprint ON guests(fingerprint, ip);
   `,
+  // 8: first-party analytics (see analytics.mjs).
+  `
+  CREATE TABLE analytics_sessions (
+    id          TEXT PRIMARY KEY,
+    user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    guest_id    TEXT,
+    started_at  INTEGER NOT NULL,
+    last_seen   INTEGER NOT NULL,
+    platform    TEXT,
+    device      TEXT,
+    os          TEXT,
+    browser     TEXT,
+    app_version TEXT,
+    country     TEXT,
+    region      TEXT,
+    city        TEXT,
+    ip          TEXT,
+    language    TEXT,
+    timezone    TEXT,
+    screen      TEXT,
+    network     TEXT,
+    referrer    TEXT,
+    utm         TEXT
+  );
+  CREATE INDEX analytics_sessions_started ON analytics_sessions(started_at);
+  CREATE TABLE analytics_events (
+    id          INTEGER PRIMARY KEY,
+    session_id  TEXT NOT NULL,
+    at          INTEGER NOT NULL,
+    name        TEXT NOT NULL,
+    title_key   TEXT,
+    props       TEXT
+  );
+  CREATE INDEX analytics_events_name ON analytics_events(name, at);
+  CREATE INDEX analytics_events_title ON analytics_events(title_key, at);
+  CREATE INDEX analytics_events_session ON analytics_events(session_id);
+  `,
 ];
 
 const current = db.prepare("PRAGMA user_version").get().user_version;

@@ -4,6 +4,7 @@ import { discover, genres as fetchGenres, type Item, type MediaType } from "../l
 import { genreName, t, type Phrase } from "../lib/i18n";
 import { Card, Empty, SkeletonGrid, State } from "../components/ui";
 import { trendingFor } from "../lib/trending";
+import { track } from "../lib/analytics";
 
 const ORDERS: { id: string; label: Phrase }[] = [
   { id: "popular", label: "browse.popular" },
@@ -43,6 +44,7 @@ export default function Browse(props: { type: MediaType }) {
   );
 
   const pick = (patch: { genre?: number | null; order?: string; trend?: string | null }) => {
+    track("filter_used", { page: props.type, ...patch });
     if (patch.trend !== undefined) setTrend(patch.trend);
     else if (patch.genre !== undefined) setTrend(null);
     if (patch.genre !== undefined) setGenre(patch.genre);

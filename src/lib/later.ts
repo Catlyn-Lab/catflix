@@ -5,6 +5,7 @@
  */
 
 import type { Item } from "./api";
+import { track } from "./analytics";
 import { listEntries, listItem, putItem, type TitleKind } from "./store";
 
 export type LaterEntry = { kind: TitleKind; id: string; title: string; poster?: string | null };
@@ -23,10 +24,12 @@ export const laterItems = (): Item[] =>
   }));
 
 export function addLater(entry: LaterEntry) {
+  track("watch_later_add", { title: keyOf(entry.kind, entry.id) });
   putItem<LaterEntry>("later", keyOf(entry.kind, entry.id), entry);
 }
 
 export function removeLater(kind: string, id: string) {
+  if (isLater(kind, id)) track("watch_later_remove", { title: keyOf(kind, id) });
   putItem<LaterEntry>("later", keyOf(kind, id), null);
 }
 

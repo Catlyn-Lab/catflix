@@ -12,3 +12,6 @@ interface ImportMetaEnv {
   readonly VITE_LOCKED_HOSTS?: string;
   readonly VITE_LOCKED_REFERER?: string;
 }
+
+/** The app version from package.json (for analytics). */
+declare const __APP_VERSION__: string;

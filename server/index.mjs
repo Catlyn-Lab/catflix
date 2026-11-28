@@ -9,6 +9,7 @@
 //   /sync/*        watch progress, history, Watch later, title details and preferences
 //   /recommend     "Top picks for you" (AI ordering of the app's own candidates)
 //   /guest/start   may this guest start this title? (three titles, then the sign-up wall)
+//   /events        first-party analytics events
 //   /trending      "Trending on…" rows (platform rankings matched to the catalogue)
 //   /t/<kind>/<id> a shared title: its link preview, then the title in the app
 //   /subtitles/*   generated subtitles, and alternative drama subtitles (/subtitles/external)
@@ -28,6 +29,7 @@ import { handleSync } from "./sync.mjs";
 import { handleRecommend } from "./recommend.mjs";
 import { handleTrending, startTrending } from "./trending.mjs";
 import { handleGuest } from "./guests.mjs";
+import { handleEvents } from "./analytics.mjs";
 import { translateText } from "./translate.mjs";
 
 const dist = path.join(root, "dist");
@@ -222,8 +224,8 @@ async function route(req, res) {
   }
   if (at === "/stream") return relay(req, res, url);
 
-  const backend = ["/auth/", "/sync", "/subtitles", "/translate", "/recommend", "/guest/"].some((prefix) =>
-    at.startsWith(prefix),
+  const backend = ["/auth/", "/sync", "/subtitles", "/translate", "/recommend", "/guest/", "/events"].some(
+    (prefix) => at.startsWith(prefix),
   );
   if (!backend) return serveFile(req, res, url);
   if (!cors(req, res)) return;
@@ -233,6 +235,7 @@ async function route(req, res) {
   if (at.startsWith("/sync")) return handleSync(req, res, url, user);
   if (at === "/recommend") return handleRecommend(req, res, user);
   if (at === "/guest/start") return handleGuest(req, res, user);
+  if (at === "/events") return handleEvents(req, res, user);
   if (at === "/subtitles/external" || at.startsWith("/subtitles/external/")) {
     return handleExternal(req, res, url);
   }

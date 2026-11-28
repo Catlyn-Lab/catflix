@@ -35,6 +35,8 @@ export const config = {
 
   catalogueHosts: list(env.VITE_CATALOGUE_HOSTS),
   animeBridge: trimSlash(env.VITE_ANIME_BRIDGE),
+  /** Analytics: an IP location service with `{ip}` in its address (when no CDN headers say). */
+  geoipUrl: env.GEOIP_URL ?? "",
 
   /** "Trending on…" rows (see trending.mjs): ranking data only, matched to Catflix's catalogue. */
   trending: {

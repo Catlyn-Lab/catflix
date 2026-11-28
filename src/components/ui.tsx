@@ -7,6 +7,7 @@ import { rating, year } from "../lib/format";
 import { LANGUAGES, language, setLanguage, t, type Language } from "../lib/i18n";
 import { useTranslated } from "../lib/translate";
 import type { Item } from "../lib/api";
+import { track } from "../lib/analytics";
 
 type IconProps = { class?: string };
 
@@ -266,7 +267,17 @@ export function Card(props: { item: Item }) {
   const [broken, setBroken] = createSignal(false);
 
   return (
-    <A class="card" href={props.item.link ?? href(props.item)}>
+    <A
+      class="card"
+      href={props.item.link ?? href(props.item)}
+      onClick={() =>
+        track("card_open", {
+          title: `${props.item.type}:${props.item.id}`,
+          from: location.hash.slice(1) || "/",
+          reason: props.item.note ? "note" : undefined,
+        })
+      }
+    >
       <div class="art">
         <Show
           when={props.item.image && !broken()}

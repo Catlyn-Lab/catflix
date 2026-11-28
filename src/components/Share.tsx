@@ -2,6 +2,7 @@ import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { config } from "../lib/config";
 import { isNative, openExternal } from "../lib/native";
 import { t } from "../lib/i18n";
+import { track } from "../lib/analytics";
 import { Check, Close, FilmIcon, notify } from "./ui";
 
 export type Shareable = {
@@ -108,7 +109,9 @@ export function ShareDialog(props: { item: Shareable; onClose: () => void }) {
           ? t("detail.drama")
           : t("common.series");
 
+  const key = () => `${props.item.kind}:${props.item.id}`;
   const copy = async () => {
+    track("share", { title: key(), channel: "copy" });
     try {
       await navigator.clipboard.writeText(url());
     } catch {
@@ -122,6 +125,7 @@ export function ShareDialog(props: { item: Shareable; onClose: () => void }) {
   };
 
   const system = async () => {
+    track("share", { title: key(), channel: "system" });
     try {
       await navigator.share({ title: props.item.title, text: props.item.title, url: url() });
     } catch {
@@ -205,7 +209,10 @@ export function ShareDialog(props: { item: Shareable; onClose: () => void }) {
           {SOCIAL.map((entry) => (
             <button
               class="share-app"
-              onClick={() => void openOutside(entry.href(url(), props.item.title))}
+              onClick={() => {
+                track("share", { title: key(), channel: entry.id });
+                void openOutside(entry.href(url(), props.item.title));
+              }}
               aria-label={t("share.to", { app: entry.name })}
             >
               {entry.icon()}
