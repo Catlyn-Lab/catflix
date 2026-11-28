@@ -3,6 +3,7 @@ import type { Item } from "../lib/api";
 import { DRAMA_KINDS, DRAMA_REGIONS, DRAMA_STATES, dramaList } from "../lib/sources";
 import { t } from "../lib/i18n";
 import { Card, Empty, SkeletonGrid, State } from "../components/ui";
+import { trendingFor } from "../lib/trending";
 
 export default function Drama() {
   const [region, setRegion] = createSignal<number | null>(null);
@@ -10,13 +11,18 @@ export default function Drama() {
   const [state, setState] = createSignal<number | null>(null);
   const [page, setPage] = createSignal(1);
 
+  // "Trending now": the dramas popular on the platforms this week (see trending.ts).
+  const [trending, setTrending] = createSignal(false);
   const [result, resultCtl] = createResource(
-    () => ({ region: region(), kind: kind(), state: state(), page: page() }),
-    (query) =>
-      dramaList(query.page, query.region ?? undefined, query.kind ?? undefined, query.state ?? undefined),
+    () => ({ region: region(), kind: kind(), state: state(), page: page(), trending: trending() }),
+    async (query) =>
+      query.trending
+        ? { items: (await trendingFor("drama"))[0]?.items ?? [], pages: 1 }
+        : dramaList(query.page, query.region ?? undefined, query.kind ?? undefined, query.state ?? undefined),
   );
 
   const pick = (patch: { region?: number | null; kind?: number | null; state?: number | null }) => {
+    setTrending(false);
     if (patch.region !== undefined) setRegion(patch.region);
     if (patch.kind !== undefined) setKind(patch.kind);
     if (patch.state !== undefined) setState(patch.state);
@@ -33,12 +39,27 @@ export default function Drama() {
       <header class="page-head">
         <h1>{t("nav.drama")}</h1>
         <div class="segmented" role="group" aria-label={t("drama.kind")}>
-          <button data-active={kind() === null || undefined} onClick={() => pick({ kind: null })}>
+          <button
+            data-active={trending() || undefined}
+            onClick={() => {
+              setTrending(true);
+              setPage(1);
+            }}
+          >
+            {t("trend.now")}
+          </button>
+          <button
+            data-active={(!trending() && kind() === null) || undefined}
+            onClick={() => pick({ kind: null })}
+          >
             {t("drama.allKinds")}
           </button>
           <For each={DRAMA_KINDS}>
             {(entry) => (
-              <button data-active={kind() === entry.id || undefined} onClick={() => pick({ kind: entry.id })}>
+              <button
+                data-active={(!trending() && kind() === entry.id) || undefined}
+                onClick={() => pick({ kind: entry.id })}
+              >
                 {t(entry.id === 9 ? "drama.films" : "drama.series")}
               </button>
             )}

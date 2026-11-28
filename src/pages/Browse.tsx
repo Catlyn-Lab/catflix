@@ -3,6 +3,8 @@ import { clean } from "../lib/format";
 import { discover, genres as fetchGenres, type Item, type MediaType } from "../lib/api";
 import { genreName, t, type Phrase } from "../lib/i18n";
 import { Card, Empty, SkeletonGrid, State } from "../components/ui";
+import { trendingFor } from "../lib/trending";
+import { track } from "../lib/analytics";
 
 const ORDERS: { id: string; label: Phrase }[] = [
   { id: "popular", label: "browse.popular" },
@@ -16,10 +18,20 @@ export default function Browse(props: { type: MediaType }) {
   const [page, setPage] = createSignal(1);
 
   const [genreList] = createResource(fetchGenres);
+  // "Trending on <platform>": that platform's list instead of the catalogue's pages.
+  const [trend, setTrend] = createSignal<string | null>(null);
+  const [trendRows] = createResource(
+    () => props.type,
+    (type) => trendingFor(type),
+  );
 
   const [result, resultCtl] = createResource(
-    () => ({ genre: genre(), order: order(), page: page(), type: props.type }),
+    () => ({ genre: genre(), order: order(), page: page(), type: props.type, trend: trend() }),
     async (query) => {
+      if (query.trend) {
+        const row = (await trendingFor(query.type)).find((entry) => entry.id === query.trend);
+        return { items: row?.items ?? [], pages: 1 };
+      }
       const payload = await discover(query.type, query.page, query.genre ?? undefined);
       let items = clean(payload.results);
       if (query.order === "rating") {
@@ -31,7 +43,10 @@ export default function Browse(props: { type: MediaType }) {
     },
   );
 
-  const pick = (patch: { genre?: number | null; order?: string }) => {
+  const pick = (patch: { genre?: number | null; order?: string; trend?: string | null }) => {
+    track("filter_used", { page: props.type, ...patch });
+    if (patch.trend !== undefined) setTrend(patch.trend);
+    else if (patch.genre !== undefined) setTrend(null);
     if (patch.genre !== undefined) setGenre(patch.genre);
     if (patch.order !== undefined) setOrder(patch.order);
     setPage(1);
@@ -60,13 +75,36 @@ export default function Browse(props: { type: MediaType }) {
         </div>
       </header>
 
+      <Show when={trendRows()?.length}>
+        <div class="filters filters-trend" role="group" aria-label={t("trend.filter")}>
+          <span class="filters-label">{t("trend.filter")}</span>
+          <For each={trendRows()}>
+            {(row) => (
+              <button
+                data-active={trend() === row.id || undefined}
+                aria-pressed={trend() === row.id}
+                onClick={() => pick({ trend: trend() === row.id ? null : row.id })}
+              >
+                {row.platform}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+
       <div class="filters" role="group" aria-label={t("browse.genre")}>
-        <button data-active={genre() === null || undefined} onClick={() => pick({ genre: null })}>
+        <button
+          data-active={(genre() === null && !trend()) || undefined}
+          onClick={() => pick({ genre: null })}
+        >
           {t("browse.allGenres")}
         </button>
         <For each={genreList()?.genres ?? []}>
           {(entry) => (
-            <button data-active={genre() === entry.id || undefined} onClick={() => pick({ genre: entry.id })}>
+            <button
+              data-active={(genre() === entry.id && !trend()) || undefined}
+              onClick={() => pick({ genre: entry.id })}
+            >
               {genreName(entry.name)}
             </button>
           )}

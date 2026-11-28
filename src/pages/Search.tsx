@@ -1,4 +1,5 @@
 import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
+import { track } from "../lib/analytics";
 import { useSearchParams } from "@solidjs/router";
 import { clean } from "../lib/format";
 import { search, type Item } from "../lib/api";
@@ -21,12 +22,9 @@ export default function SearchPage() {
         animeSearch(query).catch(() => []),
         dramaSearch(query).catch(() => []),
       ]);
-      return {
-        catalogue: clean(catalogue.results),
-        anime,
-        drama,
-        total: (catalogue.results ?? []).length + anime.length + drama.length,
-      };
+      const total = (catalogue.results ?? []).length + anime.length + drama.length;
+      track("search", { query: query.slice(0, 100), results: total });
+      return { catalogue: clean(catalogue.results), anime, drama, total };
     },
   );
 

@@ -13,10 +13,31 @@ import SubtitleMaker from "./SubtitleMaker";
 import { takeVideo } from "../lib/media";
 import { cueAt, loadCues, type Cue } from "../lib/captions";
 import { isBackKey, isTouch, usesDpad } from "../lib/device";
-import { streamUrl } from "../lib/format";
+import {
+  isCinemaCopy,
+  releaseFormat,
+  rememberBest,
+  resolutionLabel,
+  resolutionName,
+  streamUrl,
+} from "../lib/format";
 import { language, matchesLanguage, t } from "../lib/i18n";
 import { directionOf, moveFocus } from "../lib/spatial";
-import { clearProgress, getProgress, loadPrefs, savePrefs, saveProgress } from "../lib/store";
+import {
+  clearProgress,
+  getProgress,
+  isFinished,
+  loadPrefs,
+  savePrefs,
+  saveProgress,
+  type TitleKind,
+} from "../lib/store";
+import { watchedSome } from "../lib/later";
+import { mayWatch } from "../lib/guest";
+import { downloadId, offlineCopy, offlineSource, OfflineLoader } from "../lib/downloads";
+import { track as trackEvent } from "../lib/analytics";
+import { account } from "../lib/account";
+import { SignUpWall } from "./account";
 import {
   Back,
   Captions,
@@ -52,6 +73,8 @@ export type PlayerProps = {
   /** Next episode to offer when this one ends. */
   next?: { season: number; episode: number; label: string } | null;
   nextHref?: string;
+  /** What the catalogue says about the copy ("HD"…), when it says anything. */
+  quality?: string | null;
 };
 
 type Panel = "quality" | "subtitles" | "audio" | "speed" | "source";
@@ -177,9 +200,27 @@ export default function Player(props: PlayerProps) {
     const [type, ...rest] = key().split(":");
     return getProgress(type, rest.join(":"))?.positionSeconds ?? 0;
   });
+  /** Playing a downloaded copy. */
+  const [offline, setOffline] = createSignal(false);
+  const downloadKey = () =>
+    downloadId({
+      kind: titleKind(),
+      titleId: props.id,
+      season: props.seasonNumber,
+      episode: props.episodeNumber,
+    });
+
+  /** The title as lists know it: a film, or a series from one of the catalogues. */
+  const titleKind = (): TitleKind => (props.type === "movie" ? "movie" : (props.kind ?? "tv"));
   const remember = (position: number, total: number) => {
     const [type, ...rest] = key().split(":");
     saveProgress(type, rest.join(":"), position, total, { title: props.title, poster: props.poster });
+    watchedSome(
+      titleKind(),
+      props.id,
+      position,
+      isFinished(type, { positionSeconds: position, durationSeconds: total }),
+    );
   };
   const forget = () => {
     const [type, ...rest] = key().split(":");
@@ -213,6 +254,7 @@ export default function Player(props: PlayerProps) {
   const fail = (reason: string) => {
     setStage("error");
     setMessage(reason);
+    trackEvent("playback_error", { ...analyticsBase(), message: reason.slice(0, 200) });
   };
 
   const stopCountdown = () => {
@@ -252,6 +294,7 @@ export default function Player(props: PlayerProps) {
   const giveUpOn = (broken: Source, at: number) => {
     if (source()?.url !== broken.url) return;
     tried.add(broken.url);
+    trackEvent("source_failover", { ...analyticsBase(), at: Math.round(at) });
     const next = (payload()?.sources ?? []).find((entry) => entry.url && !tried.has(entry.url));
     if (next) {
       play(next, at);
@@ -308,7 +351,17 @@ export default function Player(props: PlayerProps) {
     // hls.js only for playlists; a plain MP4 file goes straight to the video element.
     const isPlaylist = chosen.type === "hls" || /\.m3u8(\?|$)/i.test(chosen.url);
     if (isPlaylist && Hls.isSupported()) {
-      const stream = new Hls({ enableWorker: true, maxBufferLength: 40, backBufferLength: 30 });
+      // Subtitles are Catflix's own (drawn over the picture, mirrored into one native track): the
+      // stream's subtitle and caption tracks are not turned into text tracks the browser could show.
+      const stream = new Hls({
+        enableWorker: true,
+        maxBufferLength: 40,
+        backBufferLength: 30,
+        renderTextTracksNatively: false,
+        enableCEA708Captions: false,
+        // Reads downloaded copies (offline:// addresses); everything else loads as usual.
+        loader: OfflineLoader as unknown as typeof Hls.DefaultConfig.loader,
+      });
       hls = stream;
       let parsed = false;
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -473,6 +526,12 @@ export default function Player(props: PlayerProps) {
     if (byViewer) {
       wantedCaption = entry ? captionName(entry) : "";
       savePrefs({ subtitlesOff: !entry });
+      if (entry)
+        trackEvent("subtitle_on", {
+          ...analyticsBase(),
+          language: entry.lang ?? entry.language ?? captionName(entry),
+          generated: entry.generated?.method ?? null,
+        });
     }
     if (!entry) return;
     loadCues(entry.url, Boolean(entry.generated))
@@ -515,6 +574,31 @@ export default function Player(props: PlayerProps) {
     setCues([]);
     setCaption("");
     setMessage(t("player.finding"));
+    // A downloaded copy plays from the device: no connection needed, no data used.
+    const copy = offlineCopy(downloadKey());
+    if (copy) {
+      try {
+        const local = await offlineSource(copy);
+        tried.clear();
+        fetchedAt = from;
+        const fresh: Streams = {
+          success: true,
+          provider: "offline",
+          sources: [local.source],
+          subtitles: local.subtitles,
+        };
+        setPayload(fresh);
+        setOffline(true);
+        play(local.source, from);
+        setSubtitles(local.subtitles);
+        const auto = preferredCaption(local.subtitles);
+        if (auto >= 0) pickTrack(auto, false);
+        return;
+      } catch {
+        /* the stored copy is damaged: stream it instead */
+      }
+    }
+    setOffline(false);
     // Asian drama may use subtitles from subtitle services instead (the server's DRAMA_SUBTITLES).
     const alternative =
       props.kind === "drama"
@@ -527,7 +611,13 @@ export default function Player(props: PlayerProps) {
           : props.kind === "drama"
             ? await dramaStreams(props.id, props.episodeNumber ?? 1)
             : await streams(props.type, props.id, props.seasonNumber, props.episodeNumber);
-      const usable = (fresh.sources ?? []).filter((entry) => entry.url);
+      // A source that names a better copy goes first (a cinema recording last); otherwise as listed.
+      const rank = (entry: Source) => releaseFormat(entry.quality, entry.server)?.rank ?? 5;
+      const usable = (fresh.sources ?? [])
+        .filter((entry) => entry.url)
+        .map((entry, index) => ({ entry, index }))
+        .sort((a, b) => rank(b.entry) - rank(a.entry) || a.index - b.index)
+        .map(({ entry }) => entry);
       if (!usable.length) {
         fail(t("player.noSource"));
         return;
@@ -606,6 +696,10 @@ export default function Player(props: PlayerProps) {
 
   const pickLevel = (index: number) => {
     setLevel(index);
+    trackEvent("quality_change", {
+      ...analyticsBase(),
+      height: index >= 0 ? (hls?.levels[index]?.height ?? null) : "auto",
+    });
     if (hls) hls.currentLevel = index;
   };
 
@@ -682,11 +776,37 @@ export default function Player(props: PlayerProps) {
       nativeTrack.addCue(new VTTCue(Math.max(0, start), cue.end + offset, cue.text));
     }
   });
-  createEffect(() => {
-    if (nativeTrack) nativeTrack.mode = videoFullscreen() && cues().length ? "showing" : "hidden";
-  });
+  /**
+   * Picture in picture leaves the page behind too, so the same native track is shown there. The
+   * browser may also switch on a track of its own choosing when the video leaves the page (WebKit
+   * picks one in the system language, usually English) and leave it on afterwards, drawn on top of
+   * Catflix's own layer: every track other than Catflix's is kept off, whenever the list changes.
+   */
+  const [pip, setPip] = createSignal(false);
+  const checkPip = () => {
+    const own = video as HTMLVideoElement & { webkitPresentationMode?: string };
+    setPip(document.pictureInPictureElement === video || own.webkitPresentationMode === "picture-in-picture");
+  };
+  for (const type of ["enterpictureinpicture", "leavepictureinpicture", "webkitpresentationmodechanged"]) {
+    video.addEventListener(type, () => setTimeout(checkPip, 0));
+  }
+  const outside = () => videoFullscreen() || pip();
+  const settleTracks = () => {
+    const wanted = outside() && cues().length ? "showing" : "hidden";
+    for (const entry of Array.from(video.textTracks)) {
+      if (entry === nativeTrack) {
+        if (entry.mode !== wanted) entry.mode = wanted;
+      } else if (entry.mode !== "disabled") {
+        entry.mode = "disabled";
+      }
+    }
+  };
+  video.textTracks.addEventListener("change", settleTracks);
+  video.textTracks.addEventListener("addtrack", settleTracks);
+  createEffect(settleTracks);
 
   const toggleFullscreen = () => {
+    if (!document.fullscreenElement) trackEvent("fullscreen_enter", analyticsBase());
     if (document.fullscreenElement) {
       void document.exitFullscreen();
     } else if (root.requestFullscreen) {
@@ -701,6 +821,7 @@ export default function Player(props: PlayerProps) {
   };
 
   const togglePip = () => {
+    if (!document.pictureInPictureElement) trackEvent("pip_enter", analyticsBase());
     if (document.pictureInPictureElement) void document.exitPictureInPicture();
     else void video.requestPictureInPicture().catch(() => say(t("player.pipUnavailable"), 2600));
   };
@@ -724,6 +845,21 @@ export default function Player(props: PlayerProps) {
     return list;
   });
 
+  /** What the copy playing is: its format when the source names one, and the best picture. */
+  const copyFormat = () => releaseFormat(source()?.quality, source()?.server, props.quality)?.label ?? null;
+  const bestLevel = () => levels()[0]?.height ?? 0;
+  const copyLabel = () =>
+    [
+      copyFormat(),
+      resolutionLabel(level() >= 0 ? (hls?.levels[level()]?.height ?? 0) : autoHeight() || bestLevel()),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  createEffect(() => {
+    const height = bestLevel();
+    if (height) rememberBest(`${titleKind()}:${props.id}`, height);
+  });
+
   const options = createMemo((): Option[] => {
     switch (panel()) {
       case "quality":
@@ -738,7 +874,8 @@ export default function Player(props: PlayerProps) {
             pick: () => pickLevel(-1),
           },
           ...levels().map((entry) => ({
-            label: `${entry.height}p`,
+            label: resolutionLabel(entry.height),
+            hint: resolutionName(entry.height),
             active: level() === entry.index,
             pick: () => pickLevel(entry.index),
           })),
@@ -789,7 +926,14 @@ export default function Player(props: PlayerProps) {
       case "source":
         return (payload()?.sources ?? []).map((entry, index) => ({
           label: entry.server ?? t("player.sourceNumber", { number: index + 1 }),
-          hint: [entry.quality, entry.audio].filter(Boolean).join(" · ") || undefined,
+          hint:
+            [
+              releaseFormat(entry.quality, entry.server)?.label,
+              /^\d{3,4}p$/i.test(entry.quality ?? "") ? entry.quality : "",
+              entry.audio,
+            ]
+              .filter(Boolean)
+              .join(" · ") || undefined,
           active: source()?.url === entry.url,
           pick: () => play(entry, video.currentTime),
         }));
@@ -959,18 +1103,77 @@ export default function Player(props: PlayerProps) {
     }
   };
 
+  /* ---- analytics: one playback session per episode or film ---- */
+  let playStartedAt = 0;
+  let loadStartedAt = 0;
+  let rebuffers = 0;
+  let lastProgressAt = 0;
+  let playedFor = 0;
+  const analyticsBase = () => ({
+    title: `${titleKind()}:${props.id}`,
+    season: props.seasonNumber,
+    episode: props.episodeNumber,
+    provider: payload()?.provider,
+    source: source()?.server,
+  });
+  /** The playback session ends: how much was watched. */
+  const endPlayback = (reason: string) => {
+    if (!playStartedAt) return;
+    const total = Number.isFinite(video.duration) ? video.duration : 0;
+    trackEvent("play_end", {
+      ...analyticsBase(),
+      reason,
+      position: Math.round(video.currentTime),
+      duration: Math.round(total),
+      watchedPercent: total ? Math.round((video.currentTime / total) * 100) : null,
+      watchedSeconds: Math.round(playedFor),
+      rebuffers,
+      finished: total
+        ? isFinished(props.type === "movie" ? "movie" : "episode", {
+            positionSeconds: video.currentTime,
+            durationSeconds: total,
+          })
+        : false,
+    });
+    playStartedAt = 0;
+  };
+
+  /** Guests past their three titles see the sign-up wall instead of the film. */
+  const [walled, setWalled] = createSignal(false);
+
   /** Load a stream for the current episode. */
-  const load = () => {
+  const load = async () => {
+    endPlayback("next");
+    loadStartedAt = performance.now();
+    rebuffers = 0;
+    playedFor = 0;
     stopCountdown();
     fallbackNoticed = false;
     setPosition(0);
     setDuration(0);
     setBuffered(0);
+    setStage("loading");
+    setMessage(t("player.finding"));
+    const wanted = key();
+    const allowed = await mayWatch(`${titleKind()}:${props.id}`);
+    if (key() !== wanted) return;
+    if (!allowed) {
+      setWalled(true);
+      trackEvent("guest_wall", { title: `${titleKind()}:${props.id}` });
+      return;
+    }
+    setWalled(false);
     void refetch(resumeFrom());
   };
+  // Signing in from the wall lifts it.
+  createEffect(
+    on(account, (user) => {
+      if (user && walled()) void load();
+    }),
+  );
 
   // A new episode reuses this component, so reload when the key moves.
-  createEffect(on(key, () => load()));
+  createEffect(on(key, () => void load()));
 
   // With a remote, land on the main action of whatever screen comes up.
   createEffect(
@@ -1009,6 +1212,18 @@ export default function Player(props: PlayerProps) {
       if (Number.isFinite(video.duration)) setDuration(video.duration);
     };
     const onPlay = () => {
+      if (!playStartedAt) {
+        playStartedAt = Date.now();
+        lastProgressAt = Date.now();
+        trackEvent("play_start", { ...analyticsBase(), from: Math.round(video.currentTime) });
+        if (loadStartedAt) {
+          trackEvent("first_frame", {
+            ...analyticsBase(),
+            ms: Math.round(performance.now() - loadStartedAt),
+          });
+          loadStartedAt = 0;
+        }
+      }
       setPlaying(true);
       setNeedsTap(false);
       wake();
@@ -1032,6 +1247,7 @@ export default function Player(props: PlayerProps) {
       savePrefs({ volume: video.volume, muted: video.muted });
     };
     const onEnded = () => {
+      endPlayback("ended");
       setStage("ended");
       remember(video.duration || 0, video.duration || 0);
       if (props.next && props.nextHref) {
@@ -1043,7 +1259,10 @@ export default function Player(props: PlayerProps) {
         }, 1000);
       }
     };
-    const onWaiting = () => setWaiting(true);
+    const onWaiting = () => {
+      setWaiting(true);
+      if (playStartedAt && video.currentTime > 1) rebuffers++;
+    };
     const onFlowing = () => setWaiting(false);
     const onFullscreen = () => setFullscreen(Boolean(document.fullscreenElement));
 
@@ -1064,6 +1283,17 @@ export default function Player(props: PlayerProps) {
     heartbeat = window.setInterval(() => {
       if (video.currentTime > 0 && Number.isFinite(video.duration) && !video.paused) {
         remember(video.currentTime, video.duration);
+        playedFor += 5;
+        // Every five minutes of watching, where playback stands.
+        if (Date.now() - lastProgressAt > 5 * 60_000) {
+          lastProgressAt = Date.now();
+          trackEvent("play_progress", {
+            ...analyticsBase(),
+            position: Math.round(video.currentTime),
+            duration: Math.round(video.duration),
+            rebuffers,
+          });
+        }
       }
     }, 5000);
 
@@ -1091,6 +1321,7 @@ export default function Player(props: PlayerProps) {
     clearTimeout(toastTimer);
     clearTimeout(rippleTimer);
     window.removeEventListener("keydown", onKey);
+    endPlayback("left");
     if (Number.isFinite(video.duration) && video.currentTime > 2) {
       remember(video.currentTime, video.duration);
     }
@@ -1110,6 +1341,9 @@ export default function Player(props: PlayerProps) {
         if (event.pointerType === "mouse") wake();
       }}
     >
+      <Show when={walled()}>
+        <SignUpWall onBack={leave} />
+      </Show>
       {video}
 
       <Show when={art()}>
@@ -1162,6 +1396,11 @@ export default function Player(props: PlayerProps) {
             <p>{props.subtitle}</p>
           </Show>
         </div>
+        <Show when={copyLabel()}>
+          <span class="quality-badge" data-cinema={isCinemaCopy(copyFormat()) || undefined}>
+            {copyLabel()}
+          </span>
+        </Show>
       </div>
 
       {/* Thumb-reach transport for touch screens. */}

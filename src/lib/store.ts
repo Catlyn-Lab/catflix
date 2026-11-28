@@ -13,6 +13,9 @@ export type Prefs = {
   language?: "en" | "id";
   /** True once the viewer has switched subtitles off; they stay off until picked again. */
   subtitlesOff?: boolean;
+  /** Home's featured previews: off when false. Their sound, on when true. */
+  previews?: boolean;
+  previewSound?: boolean;
   /** When these were last changed, so the newest copy wins between devices. */
   updatedAt?: number;
 };
@@ -30,7 +33,19 @@ export type WatchMeta = { title?: string; poster?: string | null };
 
 /** A change for the sync layer (see `sync.ts`). */
 export type Change =
-  { kind: "progress"; key: string; record: WatchRecord | null; updatedAt: number } | { kind: "prefs" };
+  | { kind: "progress"; key: string; record: WatchRecord | null; updatedAt: number }
+  | { kind: "item"; list: ListName; key: string; value: unknown; updatedAt: number }
+  | { kind: "prefs" };
+
+/**
+ * Small keyed lists kept on this device and synced when signed in: "later" (Watch later) and
+ * "titles" (what each watched title is, for history and recommendations).
+ */
+export type ListName = "later" | "titles";
+type Entry<T> = { value: T; updatedAt: number };
+/** Removed entries stay as tombstones (value null) so the removal syncs too. */
+type ListMap<T> = Record<string, { value: T | null; updatedAt: number }>;
+const listKey = (list: ListName) => `catflix:list:${list}`;
 
 let notify: (change: Change) => void = () => {};
 /** Called by the sync layer; local changes are reported to it. */
@@ -70,11 +85,23 @@ export function savePrefs(patch: Prefs, fromSync = false) {
 
 const key = (type: string, id: string) => `${type}:${id}`;
 
+/**
+ * Watched to the end: within the end credits. Films have long credits (up to 12 minutes), episodes
+ * short ones (up to 3); a short video gets a share of its length instead, so it is not counted as
+ * finished half-way through.
+ */
+export function isFinished(type: string, record: Pick<WatchRecord, "positionSeconds" | "durationSeconds">) {
+  const total = record.durationSeconds;
+  if (!(total > 0)) return false;
+  const margin = type === "movie" ? Math.min(12 * 60, total * 0.15) : Math.min(3 * 60, total * 0.1);
+  return record.positionSeconds >= total - Math.max(margin, 20);
+}
+
 export function getProgress(type: string, id: string): WatchRecord | null {
   revision();
   const record = read<WatchMap>(WATCH_KEY, {})[key(type, id)];
   if (!record) return null;
-  if (record.durationSeconds > 0 && record.positionSeconds > record.durationSeconds - 25) return null;
+  if (isFinished(type, record)) return null;
   return record.positionSeconds > 20 ? record : null;
 }
 
@@ -121,7 +148,7 @@ export function lastEpisode(series: string) {
     latest = {
       season: numbers[0],
       episode: numbers[1],
-      finished: record.durationSeconds > 0 && record.positionSeconds > record.durationSeconds - 25,
+      finished: isFinished("episode", record),
       updatedAt: record.updatedAt,
     };
   }
@@ -144,16 +171,137 @@ export function mergeProgress(items: { key: string; record: WatchRecord | null; 
   setRevision((value) => value + 1);
 }
 
-/** Recently watched keys, newest first. */
-export function recent() {
+/** Every watch record, newest first, finished ones included. */
+export function records() {
   revision();
   return Object.entries(read<WatchMap>(WATCH_KEY, {}))
     .map(([compound, record]) => {
       const [type, ...rest] = compound.split(":");
       return { type, id: rest.join(":"), record };
     })
-    .filter(
-      ({ record }) => record.durationSeconds === 0 || record.positionSeconds < record.durationSeconds - 25,
-    )
     .sort((a, b) => b.record.updatedAt - a.record.updatedAt);
+}
+
+/** Recently watched keys that are not finished, newest first. */
+export const recent = () => records().filter(({ type, record }) => !isFinished(type, record));
+
+export type TitleKind = "movie" | "tv" | "anime" | "drama";
+
+/** One title (a film, or a whole series) and the record watched last for it. */
+export type Watched = {
+  kind: TitleKind;
+  id: string;
+  title?: string;
+  poster?: string | null;
+  updatedAt: number;
+  /** For a series: the episode watched last. */
+  season?: number;
+  episode?: number;
+  positionSeconds: number;
+  durationSeconds: number;
+  finished: boolean;
+};
+
+/**
+ * Turn a record key into its title: `movie:<id>`, `episode:<id>:<s>:<e>`, or
+ * `episode:anime:<id>:<s>:<e>` / `episode:drama:<id>:<s>:<e>` for those catalogues.
+ */
+export function titleOf(type: string, id: string) {
+  if (type === "movie") return { kind: "movie" as TitleKind, id };
+  const parts = id.split(":");
+  const extra = parts[0] === "anime" || parts[0] === "drama";
+  const rest = extra ? parts.slice(1) : parts;
+  if (rest.length < 3) return null;
+  const [season, episode] = rest.slice(-2).map(Number);
+  const seriesId = rest.slice(0, -2).join(":");
+  if (!seriesId || !Number.isFinite(season) || !Number.isFinite(episode)) return null;
+  return { kind: (extra ? parts[0] : "tv") as TitleKind, id: seriesId, season, episode };
+}
+
+/** Each title watched, newest first, with the record watched last for it. */
+export function watchedTitles(): Watched[] {
+  const seen = new Map<string, Watched>();
+  for (const { type, id, record } of records()) {
+    const title = titleOf(type, id);
+    if (!title) continue;
+    const compound = `${title.kind}:${title.id}`;
+    const known = seen.get(compound);
+    if (known) {
+      known.title ??= record.title;
+      known.poster ??= record.poster;
+      continue;
+    }
+    seen.set(compound, {
+      ...title,
+      title: record.title,
+      poster: record.poster,
+      updatedAt: record.updatedAt,
+      positionSeconds: record.positionSeconds,
+      durationSeconds: record.durationSeconds,
+      finished: isFinished(type, record),
+    });
+  }
+  return [...seen.values()];
+}
+
+/** Titles named the same are the same show from two catalogues: only the one watched last counts. */
+export const sameTitle = (title?: string) =>
+  (title ?? "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/* ------------------------------------------------------------------ lists */
+
+const [listRevision, setListRevision] = createSignal(0);
+
+function readList<T>(list: ListName): ListMap<T> {
+  return read<ListMap<T>>(listKey(list), {});
+}
+
+/** The live entries of a list, newest first. Reactive. */
+export function listEntries<T>(list: ListName): (Entry<T> & { key: string })[] {
+  listRevision();
+  return Object.entries(readList<T>(list))
+    .filter(([, entry]) => entry.value !== null)
+    .map(([key, entry]) => ({ key, value: entry.value as T, updatedAt: entry.updatedAt }))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function listItem<T>(list: ListName, key: string): T | null {
+  listRevision();
+  return (readList<T>(list)[key]?.value as T | undefined) ?? null;
+}
+
+/** Add or replace an entry; `null` removes it. */
+export function putItem<T>(list: ListName, key: string, value: T | null) {
+  const map = readList<T>(list);
+  if (value === null && !map[key]?.value) return;
+  const updatedAt = Date.now();
+  map[key] = { value, updatedAt };
+  // Tombstones older than 60 days have synced long ago.
+  for (const [name, entry] of Object.entries(map)) {
+    if (entry.value === null && updatedAt - entry.updatedAt > 60 * 86_400_000) delete map[name];
+  }
+  write(listKey(list), map);
+  setListRevision((value) => value + 1);
+  notify({ kind: "item", list, key, value, updatedAt });
+}
+
+/** Every entry with its tombstones, for the first upload after signing in. */
+export const allItems = (list: ListName) => readList<unknown>(list);
+
+/** Entries from another device: each replaces the local one only if it is newer. */
+export function mergeItems(items: { list: ListName; key: string; value: unknown; updatedAt: number }[]) {
+  if (!items.length) return;
+  const byList = new Map<ListName, ListMap<unknown>>();
+  for (const item of items) {
+    const map = byList.get(item.list) ?? readList<unknown>(item.list);
+    byList.set(item.list, map);
+    if ((map[item.key]?.updatedAt ?? 0) >= item.updatedAt) continue;
+    map[item.key] = { value: item.value, updatedAt: item.updatedAt };
+  }
+  for (const [list, map] of byList) write(listKey(list), map);
+  setListRevision((value) => value + 1);
 }

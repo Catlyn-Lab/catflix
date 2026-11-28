@@ -297,6 +297,7 @@ export async function animeDetails(id: string): Promise<Details> {
     year,
     release_date: year,
     runtime: payload.duration ? Number(payload.duration.replace(/[^\d]/g, "")) || null : null,
+    quality: payload.quality ?? null,
   };
 }
 

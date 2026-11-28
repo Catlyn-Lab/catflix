@@ -1,28 +1,19 @@
 import { createResource, For, Show } from "solid-js";
 import { A, useNavigate } from "@solidjs/router";
 import { clean, rating, year } from "../lib/format";
-import {
-  details,
-  home as fetchHome,
-  type Details,
-  type ExtraType,
-  type Item,
-  type MediaType,
-} from "../lib/api";
-import { animeDetails, animeList, dramaDetails, dramaList } from "../lib/sources";
-import { recent } from "../lib/store";
+import { home as fetchHome, type Item } from "../lib/api";
+import { animeList, dramaList } from "../lib/sources";
+import { watchRevision } from "../lib/store";
+import { continueWatching } from "../lib/continue";
+import { laterItems } from "../lib/later";
+import Hero from "../components/Hero";
+import { trendingFor, type TrendRow } from "../lib/trending";
+import { recommendations, type RecRow } from "../lib/recommend";
+import { account, canSignIn, signIn } from "../lib/account";
 import { phraseOr, t } from "../lib/i18n";
 import { Empty, href, Play, Rail, SkeletonRails, Star, State, Translated } from "../components/ui";
 
 type Rail = { key: string; items: Item[] };
-type TitleType = MediaType | ExtraType;
-
-/** A title's details, from whichever catalogue it belongs to. */
-const lookup = (type: TitleType, id: string): Promise<Details> => {
-  if (type === "anime") return animeDetails(id);
-  if (type === "drama") return dramaDetails(id);
-  return details(type, id);
-};
 
 /** Row titles Catflix knows; anything new from the catalogue is shown as it arrives. */
 const heading = (key: string) =>
@@ -45,6 +36,20 @@ export default function Home() {
       .filter((rail) => rail.items.length > 1);
 
   const hero = () => feed()?.hero ?? null;
+  /** Up to five featured titles: the catalogue's own pick, then the first rows' titles with art. */
+  const featured = (): Item[] => {
+    const out: Item[] = [];
+    const seen = new Set<string>();
+    for (const item of [hero(), ...rails().flatMap((rail) => rail.items.slice(0, 6))]) {
+      if (!item || !(item.backdrop ?? item.image) || (item.type !== "movie" && item.type !== "tv")) continue;
+      const key = `${item.type}:${item.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+      if (out.length === 5) break;
+    }
+    return out;
+  };
 
   // Anime and dramas come from their own catalogues and get their own rails, so Home shows the
   // whole of Catflix rather than only its films and series.
@@ -56,57 +61,38 @@ export default function Home() {
     return { anime: anime.items.slice(0, 20), drama: drama.items.slice(0, 20) };
   });
 
-  // Watch records are keyed per film (`movie:<id>`) or per episode
-  // (`episode:<id>:<s>:<e>`, or `episode:anime:<id>:<s>:<e>` and `episode:drama:<id>:<s>:<e>`);
-  // show one card per title, newest first.
-  const watched = () => {
-    const seen = new Set<string>();
-    const out: { type: TitleType; id: string; title?: string; poster?: string | null }[] = [];
-    for (const { type, id, record } of recent()) {
-      // `anime:`/`drama:` mark which catalogue an episode belongs to; the id follows it.
-      const [head, ...rest] = id.split(":");
-      const kind = type === "movie" ? "movie" : head === "anime" || head === "drama" ? head : "tv";
-      const entry = {
-        type: kind as TitleType,
-        id: kind === "tv" || kind === "movie" ? id.split(":")[0] : (rest[0] ?? ""),
-      };
-      const compound = `${entry.type}:${entry.id}`;
-      if (!entry.id || seen.has(compound)) continue;
-      seen.add(compound);
-      out.push({ ...entry, title: record.title, poster: record.poster });
-      if (out.length === 12) break;
-    }
-    return out;
-  };
-
-  // Older records were saved without a title or poster: look those up once.
-  const [filled] = createResource(
-    () => watched().filter((entry) => !entry.title || !entry.poster),
-    async (missing) => {
-      const found = await Promise.all(missing.map((entry) => lookup(entry.type, entry.id).catch(() => null)));
-      const byKey: Record<string, { title: string; poster?: string | null }> = {};
-      found.forEach((info, index) => {
-        if (info) {
-          const entry = missing[index];
-          byKey[`${entry.type}:${entry.id}`] = { title: info.title, poster: info.poster ?? info.backdrop };
-        }
-      });
-      return byKey;
-    },
+  // One card per title for what the viewer would watch next (see `continue.ts`). Worked out again
+  // when watch state changes, here or on another device.
+  const [resumeList] = createResource(
+    () => watchRevision() + 1,
+    () => continueWatching().catch(() => [] as Item[]),
   );
+  const resume = (): Item[] => resumeList.latest ?? [];
 
-  const resume = (): Item[] =>
-    watched()
-      .map((entry) => {
-        const extra = filled.latest?.[`${entry.type}:${entry.id}`];
-        return {
-          id: entry.id,
-          type: entry.type,
-          title: entry.title ?? extra?.title ?? "",
-          image: entry.poster ?? extra?.poster ?? null,
-        };
-      })
-      .filter((item) => item.title);
+  // What is popular on the streaming platforms right now (films and series first).
+  const [trends] = createResource(async () => {
+    const [films, series, anime, drama] = await Promise.all([
+      trendingFor("movie"),
+      trendingFor("tv"),
+      trendingFor("anime"),
+      trendingFor("drama").catch(() => [] as TrendRow[]),
+    ]);
+    return [...films, ...series, ...anime, ...drama];
+  });
+  const trendHeading = (row: TrendRow) =>
+    row.scope === "movie"
+      ? t("trend.films", { platform: row.platform })
+      : row.scope === "tv"
+        ? t("trend.series", { platform: row.platform })
+        : row.scope === "anime"
+          ? t("trend.anime", { platform: row.platform })
+          : t("trend.drama");
+
+  // Rows picked from the viewer's own history; signed-in viewers only (see recommend.ts).
+  const [picks] = createResource(
+    () => account()?.id,
+    () => recommendations().catch(() => [] as RecRow[]),
+  );
 
   const wide = (url: string) => url.replace("/w500/", "/w1280/").replace("/w780/", "/w1280/");
 
@@ -136,61 +122,29 @@ export default function Home() {
           </>
         }
       >
-        <Show when={hero()}>
-          {(featured) => (
-            <section class="hero">
-              <Show when={featured().backdrop ?? featured().image}>
-                {(image) => (
-                  <div class="hero-art" style={{ "background-image": `url("${wide(image())}")` }} />
-                )}
-              </Show>
-              <div class="hero-body">
-                <p class="eyebrow">
-                  {t(featured().type === "movie" ? "home.featuredFilm" : "home.featuredSeries")}
-                </p>
-                <h1>{featured().title}</h1>
-                <div class="facts">
-                  <Show when={rating(featured().rating)}>
-                    <span class="score">
-                      <Star /> {rating(featured().rating)}
-                    </span>
-                  </Show>
-                  <Show when={year(featured().year)}>
-                    <span>{year(featured().year)}</span>
-                  </Show>
-                  <span class="chip">{t(featured().type === "movie" ? "common.film" : "common.series")}</span>
-                </div>
-                <Show when={featured().overview}>
-                  <p class="hero-overview">
-                    <Translated text={featured().overview} />
-                  </p>
-                </Show>
-                <div class="row-actions">
-                  <button
-                    class="btn btn-primary"
-                    onClick={() =>
-                      navigate(
-                        featured().type === "movie"
-                          ? `/watch/movie/${featured().id}`
-                          : `/series/${featured().id}`,
-                      )
-                    }
-                  >
-                    <Play /> {t(featured().type === "movie" ? "home.play" : "home.episodes")}
-                  </button>
-                  <A class="btn btn-ghost" href={href(featured())}>
-                    {t("home.moreInfo")}
-                  </A>
-                </div>
-              </div>
-            </section>
-          )}
+        <Show when={featured().length}>
+          <Hero items={featured()} />
         </Show>
 
-        <div class="wrap wrap-rails" data-flush={hero() ? undefined : true}>
+        <div class="wrap wrap-rails" data-flush={featured().length ? undefined : true}>
           <Show when={resume().length}>
             <Rail heading={t("home.continue")} items={resume()} />
           </Show>
+          <For each={picks.latest ?? []}>{(row) => <Rail heading={row.heading} items={row.items} />}</For>
+          <Show when={!account() && canSignIn() && resume().length}>
+            <div class="picks-invite">
+              <p>{t("rec.signIn")}</p>
+              <button class="btn btn-ghost" onClick={() => void signIn()}>
+                {t("account.signIn")}
+              </button>
+            </div>
+          </Show>
+          <Show when={laterItems().length}>
+            <Rail heading={t("later.title")} items={laterItems()} />
+          </Show>
+          <For each={trends.latest ?? []}>
+            {(row) => <Rail heading={trendHeading(row)} items={row.items} />}
+          </For>
           <For each={rails()}>{(rail) => <Rail heading={heading(rail.key)} items={rail.items} />}</For>
           <Show when={extra()?.anime.length}>
             <Rail heading={t("home.animeRail")} items={extra()!.anime} />

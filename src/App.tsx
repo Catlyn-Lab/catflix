@@ -5,9 +5,13 @@ import Browse from "./pages/Browse";
 import Anime from "./pages/Anime";
 import Drama from "./pages/Drama";
 import History from "./pages/History";
+import WatchLater from "./pages/WatchLater";
+import Downloads from "./pages/Downloads";
+import { resumeInterrupted } from "./lib/downloads";
 import { AccountButton, SignInGate } from "./components/account";
-import { account, accountStatus, loadAccount, needsAccount } from "./lib/account";
+import { account, accountStatus, loadAccount, needsAccount, onAccount } from "./lib/account";
 import { startSync } from "./lib/sync";
+import { startAnalytics, track } from "./lib/analytics";
 import { installMediaApproval } from "./lib/media";
 import SearchPage from "./pages/Search";
 import Detail from "./pages/Detail";
@@ -21,6 +25,7 @@ import {
   Search,
   SeriesIcon,
   SparkleIcon,
+  Toasts,
 } from "./components/ui";
 import { isBackKey, usesDpad } from "./lib/device";
 import { languageChosen, t } from "./lib/i18n";
@@ -51,6 +56,14 @@ function Shell(props: RouteSectionProps) {
   onMount(() => {
     installMediaApproval();
     startSync();
+    startAnalytics();
+    resumeInterrupted();
+    let known: boolean | null = null;
+    onAccount((user) => {
+      // The first answer is who was already signed in; later ones are sign-ins and sign-outs.
+      if (known !== null && known !== Boolean(user)) track(user ? "sign_in" : "sign_out");
+      known = Boolean(user);
+    });
     void loadAccount();
 
     // Reuse the remembered API host early so playback is not delayed.
@@ -83,6 +96,12 @@ function Shell(props: RouteSectionProps) {
         setScrolled(false);
       },
       { defer: true },
+    ),
+  );
+  createEffect(
+    on(
+      () => location.pathname,
+      (path) => track("page_view", { path }),
     ),
   );
 
@@ -178,6 +197,8 @@ function Shell(props: RouteSectionProps) {
         </nav>
       )}
 
+      <Toasts />
+
       <Show when={languageOpen()}>
         <LanguageDialog firstRun={!languageChosen()} onClose={() => undefined} />
       </Show>
@@ -200,6 +221,8 @@ export default function App() {
       <Route path="/drama" component={Drama} />
       <Route path="/search" component={SearchPage} />
       <Route path="/history" component={History} />
+      <Route path="/watch-later" component={WatchLater} />
+      <Route path="/downloads" component={Downloads} />
       <Route path="/movie/:id" component={(p) => <Detail type="movie" id={p.params.id ?? ""} />} />
       <Route path="/series/:id" component={(p) => <Detail type="tv" id={p.params.id ?? ""} />} />
       <Route path="/anime/:id" component={(p) => <Detail type="anime" id={p.params.id ?? ""} />} />

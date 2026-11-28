@@ -17,7 +17,8 @@ import {
   stopTvSignIn,
   type User,
 } from "../lib/account";
-import { isTv } from "../lib/device";
+import { isTouch, isTv } from "../lib/device";
+import { loadPrefs, savePrefs } from "../lib/store";
 import { LANGUAGES, language, setLanguage, t, type Language } from "../lib/i18n";
 import { Cat, Check, Globe, State } from "./ui";
 
@@ -101,6 +102,7 @@ const Avatar = (props: { user: User | null }) => (
 /** "Account" in the top bar: sign in / sign up, history and the language, in one menu. */
 export function AccountButton() {
   const [open, setOpen] = createSignal(false);
+  const [previews, setPreviews] = createSignal(loadPrefs().previews !== false);
   let root!: HTMLDivElement;
 
   onMount(() => {
@@ -168,6 +170,12 @@ export function AccountButton() {
             <A class="account-row" href="/history" role="menuitem" onClick={() => setOpen(false)}>
               {t("account.history")}
             </A>
+            <A class="account-row" href="/watch-later" role="menuitem" onClick={() => setOpen(false)}>
+              {t("later.title")}
+            </A>
+            <A class="account-row" href="/downloads" role="menuitem" onClick={() => setOpen(false)}>
+              {t("downloads.title")}
+            </A>
             <button
               class="account-row"
               role="menuitem"
@@ -177,6 +185,22 @@ export function AccountButton() {
               }}
             >
               {t("account.signOut")}
+            </button>
+          </Show>
+
+          <Show when={!isTouch}>
+            <button
+              class="account-row account-toggle"
+              role="menuitemcheckbox"
+              aria-checked={previews()}
+              onClick={() => {
+                const next = !previews();
+                setPreviews(next);
+                savePrefs({ previews: next });
+              }}
+            >
+              <span>{t("home.previews")}</span>
+              <span class="switch" data-on={previews() || undefined} aria-hidden="true" />
             </button>
           </Show>
 
@@ -308,6 +332,57 @@ export function SignInGate() {
             </Show>
           </Show>
         </Show>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Shown to a guest who has watched their three titles and opens a new one: a free account to
+ * keep watching. It cannot be closed; going back is always possible.
+ */
+export function SignUpWall(props: { onBack: () => void }) {
+  let button: HTMLButtonElement | undefined;
+  onMount(() => button?.focus());
+
+  return (
+    <div class="dialog-scrim gate signup-wall">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="wall-title">
+        <Cat class="dialog-mark" />
+        <h2 id="wall-title">{t("wall.title")}</h2>
+        <p>{t("wall.text")}</p>
+        <ul class="wall-perks">
+          <li>{t("wall.perkUnlimited")}</li>
+          <li>{t("wall.perkSubtitles")}</li>
+          <li>{t("wall.perkSync")}</li>
+        </ul>
+        <Show
+          when={!signingIn()}
+          fallback={
+            <>
+              <State spinner>{t("account.waiting")}</State>
+              <button class="btn btn-ghost" onClick={cancelSignIn}>
+                {t("account.cancel")}
+              </button>
+            </>
+          }
+        >
+          <button
+            class="btn btn-primary google-btn"
+            ref={button}
+            disabled={!canSignIn()}
+            onClick={() => void signIn()}
+          >
+            <GoogleMark />
+            {t("wall.signUp")}
+          </button>
+          <button class="btn btn-ghost" onClick={() => void signIn()} disabled={!canSignIn()}>
+            {t("account.signIn")}
+          </button>
+        </Show>
+        <button class="link-btn wall-back" onClick={() => props.onBack()}>
+          {t("common.back")}
+        </button>
       </div>
     </div>
   );

@@ -1,9 +1,10 @@
-import { createResource, For, Show } from "solid-js";
+import { createResource, createSignal, For, Show } from "solid-js";
 import type { Item } from "../lib/api";
 import { account, call, canSignIn, signIn } from "../lib/account";
 import { t } from "../lib/i18n";
-import { recent } from "../lib/store";
-import { Card, Empty, SkeletonGrid } from "../components/ui";
+import { watchedTitles } from "../lib/store";
+import { Card, Close, Empty, notify, SkeletonGrid } from "../components/ui";
+import { forgetAll, forgetTitle } from "../lib/titles";
 
 type Row = { titleKey: string; title?: string | null; poster?: string | null; watchedAt: number };
 
@@ -16,28 +17,14 @@ const toItem = (row: Row): Item | null => {
   return { id, type, title: row.title, image: row.poster ?? null };
 };
 
-/** A guest's history: the titles watched on this device, newest first. */
-const localRows = (): Row[] => {
-  const rows = new Map<string, Row>();
-  for (const { type, id, record } of recent()) {
-    const parts = id.split(":");
-    const titleKey =
-      type === "movie"
-        ? `movie:${id}`
-        : parts[0] === "anime" || parts[0] === "drama"
-          ? `${parts[0]}:${parts[1]}`
-          : `tv:${parts[0]}`;
-    if (!rows.has(titleKey)) {
-      rows.set(titleKey, {
-        titleKey,
-        title: record.title,
-        poster: record.poster,
-        watchedAt: record.updatedAt,
-      });
-    }
-  }
-  return [...rows.values()];
-};
+/** A guest's history: the titles watched on this device, finished ones too, newest first. */
+const localRows = (): Row[] =>
+  watchedTitles().map((entry) => ({
+    titleKey: `${entry.kind}:${entry.id}`,
+    title: entry.title,
+    poster: entry.poster,
+    watchedAt: entry.updatedAt,
+  }));
 
 export default function History() {
   // Keyed by an object so guests (no id) still get their local history.
@@ -49,7 +36,23 @@ export default function History() {
       return response.ok ? ((await response.json()) as { items: Row[] }).items : localRows();
     },
   );
-  const items = () => (rows() ?? []).map(toItem).filter((item): item is Item => item !== null);
+  const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
+  const items = () =>
+    (rows() ?? [])
+      .map(toItem)
+      .filter((item): item is Item => item !== null && !hidden().has(`${item.type}:${item.id}`));
+
+  const remove = async (item: Item) => {
+    setHidden((known) => new Set([...known, `${item.type}:${item.id}`]));
+    await forgetTitle(item.type, item.id);
+    notify(t("history.removed"));
+  };
+  const clearAll = async () => {
+    if (!confirm(t("history.clearConfirm"))) return;
+    setHidden(new Set(items().map((item) => `${item.type}:${item.id}`)));
+    await forgetAll();
+    notify(t("history.cleared"));
+  };
 
   return (
     <div class="wrap">
@@ -70,7 +73,25 @@ export default function History() {
           fallback={<Empty title={t("history.emptyTitle")} hint={t("history.emptyHint")} />}
         >
           <div class="grid">
-            <For each={items()}>{(item) => <Card item={item} />}</For>
+            <For each={items()}>
+              {(item) => (
+                <div class="card-shell">
+                  <Card item={item} />
+                  <button
+                    class="icon-btn card-remove"
+                    aria-label={t("history.removeTitle", { title: item.title })}
+                    onClick={() => void remove(item)}
+                  >
+                    <Close />
+                  </button>
+                </div>
+              )}
+            </For>
+          </div>
+          <div class="row-actions history-actions">
+            <button class="btn btn-ghost" onClick={() => void clearAll()}>
+              {t("history.clear")}
+            </button>
           </div>
         </Show>
       </Show>

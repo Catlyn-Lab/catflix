@@ -3,6 +3,7 @@ import type { Item } from "../lib/api";
 import { ANIME_GENRES, animeList, type AnimeMode } from "../lib/sources";
 import { t } from "../lib/i18n";
 import { Card, Empty, SkeletonGrid, State } from "../components/ui";
+import { trendingFor } from "../lib/trending";
 
 const MODES: { id: AnimeMode; label: "anime.popular" | "anime.ongoing" | "anime.newest" | "anime.az" }[] = [
   { id: "trending", label: "anime.popular" },
@@ -18,12 +19,19 @@ export default function Anime() {
 
   const genres = () => ANIME_GENRES;
 
+  // "Trending now": the ranking from the anime database (see trending.ts), not the site's order.
+  const [trending, setTrending] = createSignal(false);
+  const [trendRow] = createResource(async () => (await trendingFor("anime"))[0] ?? null);
   const [result, resultCtl] = createResource(
-    () => ({ genre: genre(), mode: mode(), page: page() }),
-    (query) => animeList(query.mode, query.page, query.genre ?? undefined),
+    () => ({ genre: genre(), mode: mode(), page: page(), trending: trending() }),
+    async (query) =>
+      query.trending
+        ? { items: trendRow()?.items ?? (await trendingFor("anime"))[0]?.items ?? [], pages: 1 }
+        : animeList(query.mode, query.page, query.genre ?? undefined),
   );
 
   const pick = (patch: { genre?: number | null; mode?: AnimeMode }) => {
+    setTrending(false);
     if (patch.genre !== undefined) setGenre(patch.genre);
     if (patch.mode !== undefined) setMode(patch.mode);
     setPage(1);
@@ -34,10 +42,22 @@ export default function Anime() {
       <header class="page-head">
         <h1>{t("nav.anime")}</h1>
         <div class="segmented" role="group" aria-label={t("browse.sortBy")}>
+          <Show when={trendRow()}>
+            <button
+              data-active={trending() || undefined}
+              title={t("trend.source", { platform: trendRow()!.platform })}
+              onClick={() => {
+                setTrending(true);
+                setPage(1);
+              }}
+            >
+              {t("trend.now")}
+            </button>
+          </Show>
           <For each={MODES}>
             {(option) => (
               <button
-                data-active={mode() === option.id || undefined}
+                data-active={(!trending() && mode() === option.id) || undefined}
                 onClick={() => pick({ mode: option.id })}
               >
                 {t(option.label)}

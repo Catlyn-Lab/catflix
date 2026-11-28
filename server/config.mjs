@@ -34,6 +34,33 @@ export const config = {
   },
 
   catalogueHosts: list(env.VITE_CATALOGUE_HOSTS),
+  animeBridge: trimSlash(env.VITE_ANIME_BRIDGE),
+  /** Analytics: an IP location service with `{ip}` in its address (when no CDN headers say). */
+  geoipUrl: env.GEOIP_URL ?? "",
+
+  /** "Trending on…" rows (see trending.mjs): ranking data only, matched to Catflix's catalogue. */
+  trending: {
+    // Netflix publishes its weekly Top 10 as data files (global, and per country).
+    netflixUrl: trimSlash(env.NETFLIX_TOP10_URL || "https://www.netflix.com/tudum/top10/data"),
+    // A country's own Top 10 (two-letter code) instead of the global one; empty = global.
+    region: (env.TRENDING_REGION ?? "").toUpperCase(),
+    // Countries whose Netflix TV Top 10 makes the Asian drama trending list.
+    dramaCountries: list(env.DRAMA_TRENDING_COUNTRIES || "KR,TW,TH"),
+    // Other platforms need TMDB's watch-provider data: name:providerId pairs, in a region.
+    tmdbKey: env.TMDB_API_KEY ?? "",
+    // TMDB's "API Read Access Token" (sent as a Bearer header); used instead of the key when set.
+    tmdbToken: env.TMDB_READ_TOKEN ?? "",
+    tmdbUrl: trimSlash(env.TMDB_API_URL || "https://api.themoviedb.org/3"),
+    providers: list(env.TRENDING_PROVIDERS || "disney:337,max:1899,prime:9,apple:350").map((pair) => {
+      const [name, id] = pair.split(":");
+      return { name, id: Number(id) };
+    }),
+    providerRegion: (env.TRENDING_PROVIDER_REGION || "US").toUpperCase(),
+    // Anime: MyAnimeList (through the Jikan API) first, AniList when it does not answer.
+    jikanUrl: trimSlash(env.JIKAN_API_URL || "https://api.jikan.moe/v4"),
+    anilistUrl: trimSlash(env.ANILIST_API_URL || "https://graphql.anilist.co"),
+    refreshHours: number(env.TRENDING_REFRESH_HOURS, 12),
+  },
   lockedHosts: list(env.VITE_LOCKED_HOSTS),
   lockedReferer: env.VITE_LOCKED_REFERER ?? "",
 
@@ -41,7 +68,6 @@ export const config = {
   translators: list(env.TRANSLATORS || "google,mymemory"),
   googleTranslateUrl: env.GOOGLE_TRANSLATE_URL ?? "",
   myMemoryUrl: env.MYMEMORY_URL ?? "",
-  guestJobsPerHour: number(env.GUEST_SUBTITLE_JOBS_PER_HOUR, 6),
 
   ai: {
     baseUrl: trimSlash(env.AI_BASE_URL),
@@ -80,4 +106,6 @@ export const config = {
 };
 
 export const googleReady = () => Boolean(config.google.clientId && config.google.clientSecret);
-export const aiReady = () => Boolean(config.ai.baseUrl && config.ai.model);
+// Anthropic needs a key; a local OpenAI-compatible server may not.
+export const aiReady = () =>
+  Boolean(config.ai.baseUrl && config.ai.model && (config.ai.provider !== "anthropic" || config.ai.apiKey));

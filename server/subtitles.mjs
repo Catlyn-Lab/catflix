@@ -10,7 +10,7 @@ import { db } from "./db.mjs";
 import { TONES, languageName, translateWithAi } from "./ai.mjs";
 import { translateLines } from "./translate.mjs";
 import { externalFile, externalIdOf } from "./external.mjs";
-import { allow, clientIp, fail, readJson, send, subresourceHeaders } from "./http.mjs";
+import { allow, fail, readJson, send, subresourceHeaders } from "./http.mjs";
 
 /** Languages offered in the "Create subtitle" menu (codes the translators understand). */
 export const LANGUAGES = [
@@ -161,6 +161,8 @@ async function run(id, cues, row) {
   };
   try {
     const workers = row.method === "ai" ? config.ai.concurrency : 1;
+    // The first AI batch goes alone: it writes the prompt cache that the batches after it read.
+    if (row.method === "ai" && batches.length > 1) await translate(batches[next++]);
     await Promise.all(Array.from({ length: Math.min(workers, batches.length) }, worker));
     finish.run("ready", null, Date.now(), id);
   } catch (error) {
@@ -231,6 +233,8 @@ export async function handleSubtitles(req, res, url, user) {
     const target = LANGUAGES.includes(body.targetLang) ? body.targetLang : null;
     const method = body.method === "ai" ? "ai" : "translate";
     if (!sourceUrl || !target) return fail(res, 400, "choose a subtitle and a language");
+    // Translated subtitles (translator or AI) are for signed-in viewers.
+    if (!user) return fail(res, 401, "sign in to create subtitles");
 
     let tone = "";
     if (method === "ai") {
@@ -271,8 +275,7 @@ export async function handleSubtitles(req, res, url, user) {
       });
     }
 
-    const key = user ? `user:${user.id}` : `ip:${clientIp(req)}`;
-    if (!allow(`subtitle:${key}`, user ? 30 : config.guestJobsPerHour, 60 * 60_000)) {
+    if (!allow(`subtitle:user:${user.id}`, 30, 60 * 60_000)) {
       return fail(res, 429, "too many subtitles for now, try again later");
     }
 

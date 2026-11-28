@@ -65,6 +65,12 @@ Sources are HLS with separate audio and subtitle tracks; `hls.js` plays them. UR
 expire, so refresh with a new `stream` request. An empty `sources` array is normal for titles no
 source carries yet — the player offers to retry.
 
+`quality` is usually `"auto"`. When a source names a resolution (`"1080p"`) or a release format
+(`"WEB-DL"`, `"CAM"`, `"BluRay"`…) in `quality` or `server`, the player shows it
+(`releaseFormat()` in `src/lib/format.ts`) and puts better copies first; it never guesses a
+format. The resolution label comes from the stream's own HLS levels. The anime catalogue's
+detail has its own `quality` (for example `"HD"`), shown on the details page.
+
 ### Anime and Asian drama
 
 These sections have their own catalogues, read by `src/lib/sources.ts` (configured by
@@ -156,3 +162,27 @@ release, so the player's Subtitles menu can move them earlier or later in 0.5 s 
 | --- | --- |
 | `GET /translate?to=&q=` | Translates a catalogue description (cached) |
 | `GET /stream?url=` | Relays a video, or its subtitle file, from hosts that need a referer (`VITE_LOCKED_HOSTS`) |
+
+## Catflix's server: trending, recommendations and share links
+
+| Path | Purpose |
+| --- | --- |
+| `GET /trending` | `{ rows: [{ id, platform, scope, week?, items: [Item], titles? }], updatedAt }` |
+| `POST /recommend` | Signed in. `{ language, history: [...], candidates: [...] }` → `{ picks: [{ key, reason }] }` |
+| `GET /t/{kind}/{id}` | A shared title: an HTML page with its link preview, which opens `/#/{kind}/{id}` |
+| `PUT /sync/items` | Signed in. `{ items: [{ list: "later" \| "titles", key, value, deleted, updatedAt }] }` |
+| `POST /guest/start` | `{ titleKey, device?, fingerprint? }` → `{ allowed, used, limit }`; signed-in viewers always allowed |
+| `POST /events` | `{ context: { session, platform, device, screen, language, timezone, appVersion, … }, events: [{ name, at, props }] }` |
+| `DELETE /sync/history?key=` | Signed in. Remove one title (`movie:42`, `tv:7`, `anime:…`) from the history |
+
+`/trending` rows: `scope` is `movie`, `tv`, `anime` or `drama`. Film, series and anime rows come
+matched to Catflix's catalogue; the drama row carries ranked `titles`, which the app matches to
+the drama catalogue itself. `/recommend` only ever returns keys from the candidates it was sent.
+
+Analytics events (`src/lib/analytics.ts`, stored by `server/analytics.mjs` in `analytics_sessions`
+and `analytics_events`): `app_open`, `app_hidden`, `page_view`, `search`, `card_open`,
+`filter_used`, `share`, `watch_later_add`/`_remove`, `play_start`, `play_progress` (every 5 min),
+`play_end` (watched %, finished, rebuffers), `first_frame`, `quality_change`, `subtitle_on`,
+`pip_enter`, `fullscreen_enter`, `playback_error`, `source_failover`, `sign_in`, `sign_out`,
+`guest_wall`, and the download events. Unknown names are dropped. `props.title` is the title key
+(`movie:42`) and is indexed.

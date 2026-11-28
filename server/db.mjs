@@ -124,6 +124,91 @@ const MIGRATIONS = [
     fetched_at  INTEGER NOT NULL
   );
   `,
+  // 4: small per-user lists kept in sync: "later" (Watch later) and "titles" (what each watched
+  // title is: genres, description and so on, for history and recommendations).
+  `
+  CREATE TABLE user_items (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    list        TEXT NOT NULL,
+    key         TEXT NOT NULL,
+    json        TEXT,
+    deleted     INTEGER NOT NULL DEFAULT 0,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (user_id, list, key)
+  );
+  CREATE INDEX user_items_since ON user_items(user_id, updated_at);
+  `,
+  // 5: the last "Top picks for you" answer per viewer (see recommend.mjs).
+  `
+  CREATE TABLE recommendations (
+    user_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    hash        TEXT NOT NULL,
+    json        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+  `,
+  // 6: "Trending on…" lists and the catalogue matches of their titles (see trending.mjs).
+  `
+  CREATE TABLE trending_cache (
+    key         TEXT PRIMARY KEY,
+    json        TEXT NOT NULL,
+    fetched_at  INTEGER NOT NULL
+  );
+  `,
+  // 7: guests and the titles they started, for the sign-up wall (see guests.mjs).
+  `
+  CREATE TABLE guests (
+    id          INTEGER PRIMARY KEY,
+    cookie      TEXT,
+    device      TEXT,
+    fingerprint TEXT,
+    ip          TEXT,
+    user_agent  TEXT,
+    titles      TEXT NOT NULL DEFAULT '[]',
+    first_seen  INTEGER NOT NULL,
+    last_seen   INTEGER NOT NULL
+  );
+  CREATE INDEX guests_cookie ON guests(cookie);
+  CREATE INDEX guests_device ON guests(device);
+  CREATE INDEX guests_fingerprint ON guests(fingerprint, ip);
+  `,
+  // 8: first-party analytics (see analytics.mjs).
+  `
+  CREATE TABLE analytics_sessions (
+    id          TEXT PRIMARY KEY,
+    user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    guest_id    TEXT,
+    started_at  INTEGER NOT NULL,
+    last_seen   INTEGER NOT NULL,
+    platform    TEXT,
+    device      TEXT,
+    os          TEXT,
+    browser     TEXT,
+    app_version TEXT,
+    country     TEXT,
+    region      TEXT,
+    city        TEXT,
+    ip          TEXT,
+    language    TEXT,
+    timezone    TEXT,
+    screen      TEXT,
+    network     TEXT,
+    referrer    TEXT,
+    utm         TEXT
+  );
+  CREATE INDEX analytics_sessions_started ON analytics_sessions(started_at);
+  CREATE TABLE analytics_events (
+    id          INTEGER PRIMARY KEY,
+    session_id  TEXT NOT NULL,
+    at          INTEGER NOT NULL,
+    name        TEXT NOT NULL,
+    title_key   TEXT,
+    props       TEXT
+  );
+  CREATE INDEX analytics_events_name ON analytics_events(name, at);
+  CREATE INDEX analytics_events_title ON analytics_events(title_key, at);
+  CREATE INDEX analytics_events_session ON analytics_events(session_id);
+  `,
 ];
 
 const current = db.prepare("PRAGMA user_version").get().user_version;

@@ -119,6 +119,11 @@ export type Item = {
   poster?: string | null;
   year?: string | null;
   rating?: string | null;
+  /** Set by Catflix itself (not the catalogue): where the card leads, a line under the title and
+   * how much of it is watched, in percent. */
+  link?: string;
+  note?: string;
+  progress?: number;
 };
 
 export type Paged<T> = {
@@ -174,6 +179,8 @@ export type Details = {
   similar?: Item[];
   trailers?: { key: string; name?: string; type?: string }[];
   trailer?: string | null;
+  /** What the catalogue says about the copy ("HD", "WEB-DL"…), when it says anything. */
+  quality?: string | null;
 };
 
 export type Source = {
