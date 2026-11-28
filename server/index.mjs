@@ -8,6 +8,8 @@
 //   /auth/*        Google sign-in and sessions
 //   /sync/*        watch progress, history, Watch later, title details and preferences
 //   /recommend     "Top picks for you" (AI ordering of the app's own candidates)
+//   /trending      "Trending on…" rows (platform rankings matched to the catalogue)
+//   /t/<kind>/<id> a shared title: its link preview, then the title in the app
 //   /subtitles/*   generated subtitles, and alternative drama subtitles (/subtitles/external)
 //   anything else  the web app (dist/)
 import fs from "node:fs";
@@ -23,6 +25,7 @@ import { handleSubtitles } from "./subtitles.mjs";
 import { handleExternal } from "./external.mjs";
 import { handleSync } from "./sync.mjs";
 import { handleRecommend } from "./recommend.mjs";
+import { handleTrending, startTrending } from "./trending.mjs";
 import { translateText } from "./translate.mjs";
 
 const dist = path.join(root, "dist");
@@ -211,6 +214,10 @@ async function route(req, res) {
 
   if (at.startsWith("/api/")) return forward(req, res);
   if (at.startsWith("/t/")) return sharePage(res, url);
+  if (at === "/trending") {
+    cors(req, res);
+    return handleTrending(req, res);
+  }
   if (at === "/stream") return relay(req, res, url);
 
   const backend = ["/auth/", "/sync", "/subtitles", "/translate", "/recommend"].some((prefix) =>
@@ -282,4 +289,7 @@ http
       else res.destroy();
     });
   })
-  .listen(config.port, "127.0.0.1", () => console.log("catflix on", config.port));
+  .listen(config.port, "127.0.0.1", () => {
+    console.log("catflix on", config.port);
+    startTrending();
+  });

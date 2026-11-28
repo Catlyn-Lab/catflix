@@ -78,6 +78,13 @@ const en = {
   "later.emptyTitle": "Nothing saved yet",
   "later.emptyHint":
     "Add films and series with Watch later on their page. They leave this list once you watch them.",
+  "trend.films": "Trending films on {platform}",
+  "trend.series": "Trending series on {platform}",
+  "trend.anime": "Trending anime this week",
+  "trend.drama": "Trending Asian dramas this week",
+  "trend.filter": "Trending on",
+  "trend.now": "Trending now",
+  "trend.source": "Ranking from {platform}",
   "detail.upTo": "Up to {quality}",
   "detail.qualityHint":
     "The copy's format when the catalogue names it, and the best picture it has played in on this device",
@@ -356,6 +363,13 @@ const id: Record<Phrase, string> = {
   "later.emptyTitle": "Belum ada yang disimpan",
   "later.emptyHint":
     "Tambahkan film dan serial dengan tombol Tonton nanti di halamannya. Judul akan hilang dari daftar ini setelah kamu menontonnya.",
+  "trend.films": "Film yang sedang tren di {platform}",
+  "trend.series": "Serial yang sedang tren di {platform}",
+  "trend.anime": "Anime yang sedang tren minggu ini",
+  "trend.drama": "Drama Asia yang sedang tren minggu ini",
+  "trend.filter": "Sedang tren di",
+  "trend.now": "Sedang tren",
+  "trend.source": "Peringkat dari {platform}",
   "detail.upTo": "Hingga {quality}",
   "detail.qualityHint":
     "Format salinan bila katalog menyebutkannya, dan kualitas gambar terbaik yang pernah diputar di perangkat ini",

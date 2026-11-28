@@ -147,6 +147,14 @@ const MIGRATIONS = [
     created_at  INTEGER NOT NULL
   );
   `,
+  // 6: "Trending on…" lists and the catalogue matches of their titles (see trending.mjs).
+  `
+  CREATE TABLE trending_cache (
+    key         TEXT PRIMARY KEY,
+    json        TEXT NOT NULL,
+    fetched_at  INTEGER NOT NULL
+  );
+  `,
 ];
 
 const current = db.prepare("PRAGMA user_version").get().user_version;

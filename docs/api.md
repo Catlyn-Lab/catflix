@@ -162,3 +162,17 @@ release, so the player's Subtitles menu can move them earlier or later in 0.5 s 
 | --- | --- |
 | `GET /translate?to=&q=` | Translates a catalogue description (cached) |
 | `GET /stream?url=` | Relays a video, or its subtitle file, from hosts that need a referer (`VITE_LOCKED_HOSTS`) |
+
+## Catflix's server: trending, recommendations and share links
+
+| Path | Purpose |
+| --- | --- |
+| `GET /trending` | `{ rows: [{ id, platform, scope, week?, items: [Item], titles? }], updatedAt }` |
+| `POST /recommend` | Signed in. `{ language, history: [...], candidates: [...] }` → `{ picks: [{ key, reason }] }` |
+| `GET /t/{kind}/{id}` | A shared title: an HTML page with its link preview, which opens `/#/{kind}/{id}` |
+| `PUT /sync/items` | Signed in. `{ items: [{ list: "later" \| "titles", key, value, deleted, updatedAt }] }` |
+| `DELETE /sync/history?key=` | Signed in. Remove one title (`movie:42`, `tv:7`, `anime:…`) from the history |
+
+`/trending` rows: `scope` is `movie`, `tv`, `anime` or `drama`. Film, series and anime rows come
+matched to Catflix's catalogue; the drama row carries ranked `titles`, which the app matches to
+the drama catalogue itself. `/recommend` only ever returns keys from the candidates it was sent.

@@ -3341,3 +3341,15 @@ html[data-device="tv"] .segmented button:focus-visible {
   margin-left: auto;
   align-self: center;
 }
+
+.filters-trend {
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+.filters-label {
+  flex: none;
+  margin-right: 0.25rem;
+  color: var(--text-faint);
+  font-size: 0.85rem;
+  font-weight: 600;
+}

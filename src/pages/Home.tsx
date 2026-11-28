@@ -7,6 +7,7 @@ import { watchRevision } from "../lib/store";
 import { continueWatching } from "../lib/continue";
 import { laterItems } from "../lib/later";
 import Hero from "../components/Hero";
+import { trendingFor, type TrendRow } from "../lib/trending";
 import { recommendations, type RecRow } from "../lib/recommend";
 import { account } from "../lib/account";
 import { phraseOr, t } from "../lib/i18n";
@@ -68,6 +69,25 @@ export default function Home() {
   );
   const resume = (): Item[] => resumeList.latest ?? [];
 
+  // What is popular on the streaming platforms right now (films and series first).
+  const [trends] = createResource(async () => {
+    const [films, series, anime, drama] = await Promise.all([
+      trendingFor("movie"),
+      trendingFor("tv"),
+      trendingFor("anime"),
+      trendingFor("drama").catch(() => [] as TrendRow[]),
+    ]);
+    return [...films, ...series, ...anime, ...drama];
+  });
+  const trendHeading = (row: TrendRow) =>
+    row.scope === "movie"
+      ? t("trend.films", { platform: row.platform })
+      : row.scope === "tv"
+        ? t("trend.series", { platform: row.platform })
+        : row.scope === "anime"
+          ? t("trend.anime", { platform: row.platform })
+          : t("trend.drama");
+
   // Rows picked from the viewer's own history; signed-in viewers only (see recommend.ts).
   const [picks] = createResource(
     () => account()?.id,
@@ -114,6 +134,9 @@ export default function Home() {
           <Show when={laterItems().length}>
             <Rail heading={t("later.title")} items={laterItems()} />
           </Show>
+          <For each={trends.latest ?? []}>
+            {(row) => <Rail heading={trendHeading(row)} items={row.items} />}
+          </For>
           <For each={rails()}>{(rail) => <Rail heading={heading(rail.key)} items={rail.items} />}</For>
           <Show when={extra()?.anime.length}>
             <Rail heading={t("home.animeRail")} items={extra()!.anime} />

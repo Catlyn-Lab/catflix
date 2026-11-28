@@ -34,6 +34,29 @@ export const config = {
   },
 
   catalogueHosts: list(env.VITE_CATALOGUE_HOSTS),
+  animeBridge: trimSlash(env.VITE_ANIME_BRIDGE),
+
+  /** "Trending on…" rows (see trending.mjs): ranking data only, matched to Catflix's catalogue. */
+  trending: {
+    // Netflix publishes its weekly Top 10 as data files (global, and per country).
+    netflixUrl: trimSlash(env.NETFLIX_TOP10_URL || "https://www.netflix.com/tudum/top10/data"),
+    // A country's own Top 10 (two-letter code) instead of the global one; empty = global.
+    region: (env.TRENDING_REGION ?? "").toUpperCase(),
+    // Countries whose Netflix TV Top 10 makes the Asian drama trending list.
+    dramaCountries: list(env.DRAMA_TRENDING_COUNTRIES || "KR,TW,TH"),
+    // Other platforms need TMDB's watch-provider data: name:providerId pairs, in a region.
+    tmdbKey: env.TMDB_API_KEY ?? "",
+    tmdbUrl: trimSlash(env.TMDB_API_URL || "https://api.themoviedb.org/3"),
+    providers: list(env.TRENDING_PROVIDERS || "disney:337,max:1899,prime:9,apple:350").map((pair) => {
+      const [name, id] = pair.split(":");
+      return { name, id: Number(id) };
+    }),
+    providerRegion: (env.TRENDING_PROVIDER_REGION || "US").toUpperCase(),
+    // Anime: MyAnimeList (through the Jikan API) first, AniList when it does not answer.
+    jikanUrl: trimSlash(env.JIKAN_API_URL || "https://api.jikan.moe/v4"),
+    anilistUrl: trimSlash(env.ANILIST_API_URL || "https://graphql.anilist.co"),
+    refreshHours: number(env.TRENDING_REFRESH_HOURS, 12),
+  },
   lockedHosts: list(env.VITE_LOCKED_HOSTS),
   lockedReferer: env.VITE_LOCKED_REFERER ?? "",
 
