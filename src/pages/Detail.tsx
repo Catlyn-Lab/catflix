@@ -290,6 +290,9 @@ export default function Detail(props: Props) {
                       </Show>{" "}
                       {saved() ? t("later.saved") : t("later.add")}
                     </button>
+                    <Show when={props.type === "movie"}>
+                      <DownloadButton target={downloadTarget(item())} runtime={item().runtime} />
+                    </Show>
                     <button
                       class="icon-btn detail-share"
                       aria-label={t("share.open")}

@@ -3592,3 +3592,35 @@ a.btn .download-ring {
     justify-content: flex-end;
   }
 }
+
+/* Phones: the carousel keeps its left-aligned layout (the logo and chips read from the left). */
+@media (max-width: 760px) {
+  .hero-carousel .hero-body {
+    text-align: left;
+    margin: 0;
+  }
+  .hero-carousel .hero-body .facts,
+  .hero-carousel .hero-body .row-actions {
+    justify-content: flex-start;
+  }
+  .hero-carousel .hero-overview {
+    margin-inline: 0;
+  }
+  .hero-carousel .btn {
+    flex: none;
+    max-width: none;
+    padding-inline: 1.2rem;
+    white-space: nowrap;
+  }
+  .hero-carousel .hero-round {
+    width: 3rem;
+    height: 3rem;
+  }
+  .hero-logo img {
+    max-height: 6rem;
+    max-width: 70%;
+  }
+}
+.episode-row .episode-text {
+  padding-right: 2.9rem;
+}

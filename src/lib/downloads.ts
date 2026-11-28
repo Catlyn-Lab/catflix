@@ -519,7 +519,9 @@ async function downloadHls(record: DownloadRecord, url: string, signal: AbortSig
   await writeFile(record.dir, "video.m3u8", video.text);
   if (audio) await writeFile(record.dir, "audio.m3u8", audio.text);
 
-  const parts = [...video.parts, ...(audio?.parts ?? [])];
+  // Video and audio in playback order (interleaved by position), so whatever is stored at any
+  // moment is the start of the film, with its sound.
+  const parts = interleave(video.parts, audio?.parts ?? []);
   const estimate = bandwidth ? Math.round(((bandwidth + (audio ? 128_000 : 0)) * video.duration) / 8) : 0;
   record = { ...record, media: "hls", height, bandwidth, estimate, total: parts.length };
   save(record);
@@ -550,6 +552,20 @@ async function downloadHls(record: DownloadRecord, url: string, signal: AbortSig
   };
   await Promise.all(Array.from({ length: PARALLEL }, worker));
   return { ...record, bytes, done };
+}
+
+function interleave(first: Part[], second: Part[]) {
+  if (!second.length) return first;
+  const out: Part[] = [];
+  let a = 0;
+  let b = 0;
+  while (a < first.length || b < second.length) {
+    // Whichever list is further behind, in proportion to its length, goes next.
+    if (b >= second.length || (a < first.length && a / first.length <= b / second.length))
+      out.push(first[a++]);
+    else out.push(second[b++]);
+  }
+  return out;
 }
 
 /** One segment, key or init segment, retried a few times. */
