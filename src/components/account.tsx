@@ -17,7 +17,8 @@ import {
   stopTvSignIn,
   type User,
 } from "../lib/account";
-import { isTv } from "../lib/device";
+import { isTouch, isTv } from "../lib/device";
+import { loadPrefs, savePrefs } from "../lib/store";
 import { LANGUAGES, language, setLanguage, t, type Language } from "../lib/i18n";
 import { Cat, Check, Globe, State } from "./ui";
 
@@ -101,6 +102,7 @@ const Avatar = (props: { user: User | null }) => (
 /** "Account" in the top bar: sign in / sign up, history and the language, in one menu. */
 export function AccountButton() {
   const [open, setOpen] = createSignal(false);
+  const [previews, setPreviews] = createSignal(loadPrefs().previews !== false);
   let root!: HTMLDivElement;
 
   onMount(() => {
@@ -180,6 +182,22 @@ export function AccountButton() {
               }}
             >
               {t("account.signOut")}
+            </button>
+          </Show>
+
+          <Show when={!isTouch}>
+            <button
+              class="account-row account-toggle"
+              role="menuitemcheckbox"
+              aria-checked={previews()}
+              onClick={() => {
+                const next = !previews();
+                setPreviews(next);
+                savePrefs({ previews: next });
+              }}
+            >
+              <span>{t("home.previews")}</span>
+              <span class="switch" data-on={previews() || undefined} aria-hidden="true" />
             </button>
           </Show>
 

@@ -14,6 +14,7 @@ import { getProgress, lastEpisode } from "../lib/store";
 import { genreName, language, seasonName, t } from "../lib/i18n";
 import { Card, Check, Empty, notify, Play, Plus, Star, State, Translated } from "../components/ui";
 import { addLater, isLater, removeLater } from "../lib/later";
+import { ShareDialog, ShareIcon } from "../components/Share";
 
 type TitleType = MediaType | ExtraType;
 type Props = { type: TitleType; id: string };
@@ -105,6 +106,7 @@ export default function Detail(props: Props) {
 
   const watchedEpisode = (episode: Episode) =>
     getProgress("episode", `${series()}:${episode.season_number}:${episode.episode_number}`);
+  const [sharing, setSharing] = createSignal(false);
   const laterKind = () => (props.type === "movie" ? "movie" : props.type);
   const saved = () => isLater(laterKind(), props.id);
   const toggleLater = (item: Details) => {
@@ -242,6 +244,13 @@ export default function Detail(props: Props) {
                       </Show>{" "}
                       {saved() ? t("later.saved") : t("later.add")}
                     </button>
+                    <button
+                      class="icon-btn detail-share"
+                      aria-label={t("share.open")}
+                      onClick={() => setSharing(true)}
+                    >
+                      <ShareIcon />
+                    </button>
                     <Show when={item().trailers?.[0]?.key}>
                       <a
                         class="btn btn-ghost"
@@ -253,6 +262,18 @@ export default function Detail(props: Props) {
                       </a>
                     </Show>
                   </div>
+                  <Show when={sharing()}>
+                    <ShareDialog
+                      item={{
+                        kind: props.type,
+                        id: props.id,
+                        title: item().title,
+                        overview: item().overview,
+                        poster: item().poster ?? item().backdrop,
+                      }}
+                      onClose={() => setSharing(false)}
+                    />
+                  </Show>
                   <Show when={watchedFilm()}>
                     {(record) => (
                       <div

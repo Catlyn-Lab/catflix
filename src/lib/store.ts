@@ -13,6 +13,9 @@ export type Prefs = {
   language?: "en" | "id";
   /** True once the viewer has switched subtitles off; they stay off until picked again. */
   subtitlesOff?: boolean;
+  /** Home's featured previews: off when false. Their sound, on when true. */
+  previews?: boolean;
+  previewSound?: boolean;
   /** When these were last changed, so the newest copy wins between devices. */
   updatedAt?: number;
 };

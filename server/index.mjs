@@ -136,11 +136,81 @@ function serveFile(req, res, url) {
   fs.createReadStream(file).pipe(res);
 }
 
+/* ------------------------------------------------------------ share links */
+
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+/** Title details for link previews, kept for a day. */
+const previews = new Map();
+async function previewOf(kind, id) {
+  if (kind !== "movie" && kind !== "tv") return null;
+  const key = `${kind}:${id}`;
+  const known = previews.get(key);
+  if (known && Date.now() - known.at < 86_400_000) return known.value;
+  for (const host of config.catalogueHosts) {
+    try {
+      const response = await fetch(`${host}/api/details?type=${kind}&id=${encodeURIComponent(id)}`, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!response.ok) continue;
+      const item = await response.json();
+      const value = { title: item.title, overview: item.overview, image: item.backdrop ?? item.poster };
+      previews.set(key, { at: Date.now(), value });
+      if (previews.size > 2000) previews.delete(previews.keys().next().value);
+      return value;
+    } catch {
+      /* the next host */
+    }
+  }
+  return null;
+}
+
+/**
+ * `/t/<kind>/<id>`: a shared title. Link-preview readers get the title's own name, description
+ * and picture; a person is sent on to the title in the app (the app's pages live after `#`, which
+ * a server never sees, hence this small page in front of them).
+ */
+async function sharePage(res, url) {
+  const [, , kind, rawId] = url.pathname.split("/");
+  const id = decodeURIComponent(rawId ?? "");
+  const kinds = { movie: "movie", tv: "series", anime: "anime", drama: "drama" };
+  if (!kinds[kind] || !id || id.length > 120) return fail(res, 404, "not found");
+  const info = (await previewOf(kind, id)) ?? {};
+  const title = info.title ? `${info.title} — Catflix` : "Catflix";
+  const description =
+    (info.overview ?? "").slice(0, 280) ||
+    "Films, series, anime and Asian drama in one ad-free app, with subtitles in your language.";
+  const image = info.image || `${config.publicUrl}/og-image.png`;
+  const target = `/#/${kinds[kind]}/${encodeURIComponent(id)}`;
+  const own = `${config.publicUrl}${url.pathname}`;
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=3600" });
+  res.end(`<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" />
+<title>${escapeHtml(title)}</title>
+<meta name="description" content="${escapeHtml(description)}" />
+<meta property="og:type" content="${kind === "movie" ? "video.movie" : "video.tv_show"}" />
+<meta property="og:site_name" content="Catflix" />
+<meta property="og:title" content="${escapeHtml(title)}" />
+<meta property="og:description" content="${escapeHtml(description)}" />
+<meta property="og:url" content="${escapeHtml(own)}" />
+<meta property="og:image" content="${escapeHtml(image)}" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="${escapeHtml(title)}" />
+<meta name="twitter:description" content="${escapeHtml(description)}" />
+<meta name="twitter:image" content="${escapeHtml(image)}" />
+<meta http-equiv="refresh" content="0; url=${escapeHtml(target)}" />
+<link rel="canonical" href="${escapeHtml(own)}" />
+</head><body><p><a href="${escapeHtml(target)}">${escapeHtml(info.title ?? "Open in Catflix")}</a></p></body></html>`);
+}
+
 async function route(req, res) {
   const url = new URL(req.url, "http://catflix");
   const at = url.pathname;
 
   if (at.startsWith("/api/")) return forward(req, res);
+  if (at.startsWith("/t/")) return sharePage(res, url);
   if (at === "/stream") return relay(req, res, url);
 
   const backend = ["/auth/", "/sync", "/subtitles", "/translate", "/recommend"].some((prefix) =>
