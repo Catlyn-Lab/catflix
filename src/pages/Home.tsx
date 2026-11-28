@@ -6,6 +6,8 @@ import { animeList, dramaList } from "../lib/sources";
 import { watchRevision } from "../lib/store";
 import { continueWatching } from "../lib/continue";
 import { laterItems } from "../lib/later";
+import { recommendations, type RecRow } from "../lib/recommend";
+import { account } from "../lib/account";
 import { phraseOr, t } from "../lib/i18n";
 import { Empty, href, Play, Rail, SkeletonRails, Star, State, Translated } from "../components/ui";
 
@@ -50,6 +52,12 @@ export default function Home() {
     () => continueWatching().catch(() => [] as Item[]),
   );
   const resume = (): Item[] => resumeList.latest ?? [];
+
+  // Rows picked from the viewer's own history; signed-in viewers only (see recommend.ts).
+  const [picks] = createResource(
+    () => account()?.id,
+    () => recommendations().catch(() => [] as RecRow[]),
+  );
 
   const wide = (url: string) => url.replace("/w500/", "/w1280/").replace("/w780/", "/w1280/");
 
@@ -134,6 +142,7 @@ export default function Home() {
           <Show when={resume().length}>
             <Rail heading={t("home.continue")} items={resume()} />
           </Show>
+          <For each={picks.latest ?? []}>{(row) => <Rail heading={row.heading} items={row.items} />}</For>
           <Show when={laterItems().length}>
             <Rail heading={t("later.title")} items={laterItems()} />
           </Show>

@@ -61,6 +61,10 @@ const en = {
   "later.emptyTitle": "Nothing saved yet",
   "later.emptyHint":
     "Add films and series with Watch later on their page. They leave this list once you watch them.",
+  "rec.top": "Top picks for you",
+  "rec.because": "Because you watched {title}",
+  "rec.moreGenre": "More {genre}",
+  "rec.moreAnime": "More anime for you",
   "home.error": "Catflix could not reach its catalogue",
   "home.emptyTitle": "The catalogue came back empty",
   "home.emptyHint": "Catflix may be switching servers. Try again in a moment.",
@@ -225,6 +229,10 @@ const en = {
   "history.emptyHint": "Films and series you watch show up here.",
   "history.guestHint": "Sign in to keep your history on all your devices.",
   "history.clear": "Clear history",
+  "history.removeTitle": "Remove {title} from history",
+  "history.removed": "Removed from history",
+  "history.clearConfirm": "Clear your whole watch history? Continue watching and recommendations start over.",
+  "history.cleared": "Watch history cleared",
 
   "player.subtitlesUnavailable": "Subtitles for this title are not available here",
   "player.subtitlesEarlier": "Subtitles earlier (−0.5 s)",
@@ -311,6 +319,10 @@ const id: Record<Phrase, string> = {
   "later.emptyTitle": "Belum ada yang disimpan",
   "later.emptyHint":
     "Tambahkan film dan serial dengan tombol Tonton nanti di halamannya. Judul akan hilang dari daftar ini setelah kamu menontonnya.",
+  "rec.top": "Pilihan teratas untukmu",
+  "rec.because": "Karena kamu menonton {title}",
+  "rec.moreGenre": "Lebih banyak {genre}",
+  "rec.moreAnime": "Anime lain untukmu",
   "home.error": "Catflix tidak dapat menjangkau katalognya",
   "home.emptyTitle": "Katalog sedang kosong",
   "home.emptyHint": "Catflix mungkin sedang berpindah server. Coba lagi sebentar lagi.",
@@ -474,6 +486,11 @@ const id: Record<Phrase, string> = {
   "history.emptyHint": "Film dan serial yang Anda tonton akan muncul di sini.",
   "history.guestHint": "Masuk agar riwayat Anda tersimpan di semua perangkat.",
   "history.clear": "Hapus riwayat",
+  "history.removeTitle": "Hapus {title} dari riwayat",
+  "history.removed": "Dihapus dari riwayat",
+  "history.clearConfirm":
+    "Hapus seluruh riwayat tontonan? Lanjutkan menonton dan rekomendasi akan dimulai dari awal.",
+  "history.cleared": "Riwayat tontonan dihapus",
 
   "player.subtitlesUnavailable": "Subtitle untuk judul ini tidak tersedia di sini",
   "player.subtitlesEarlier": "Subtitle lebih awal (−0,5 dtk)",

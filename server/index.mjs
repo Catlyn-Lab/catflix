@@ -6,7 +6,8 @@
 //   /stream        relays video from hosts that only answer their own site's referer
 //   /translate     description translation
 //   /auth/*        Google sign-in and sessions
-//   /sync/*        watch progress, history and preferences
+//   /sync/*        watch progress, history, Watch later, title details and preferences
+//   /recommend     "Top picks for you" (AI ordering of the app's own candidates)
 //   /subtitles/*   generated subtitles, and alternative drama subtitles (/subtitles/external)
 //   anything else  the web app (dist/)
 import fs from "node:fs";
@@ -21,6 +22,7 @@ import { cors, fail, send, subresourceHeaders } from "./http.mjs";
 import { handleSubtitles } from "./subtitles.mjs";
 import { handleExternal } from "./external.mjs";
 import { handleSync } from "./sync.mjs";
+import { handleRecommend } from "./recommend.mjs";
 import { translateText } from "./translate.mjs";
 
 const dist = path.join(root, "dist");
@@ -141,13 +143,16 @@ async function route(req, res) {
   if (at.startsWith("/api/")) return forward(req, res);
   if (at === "/stream") return relay(req, res, url);
 
-  const backend = ["/auth/", "/sync", "/subtitles", "/translate"].some((prefix) => at.startsWith(prefix));
+  const backend = ["/auth/", "/sync", "/subtitles", "/translate", "/recommend"].some((prefix) =>
+    at.startsWith(prefix),
+  );
   if (!backend) return serveFile(req, res, url);
   if (!cors(req, res)) return;
 
   if (at.startsWith("/auth/")) return handleAuth(req, res, url);
   const user = currentUser(req);
   if (at.startsWith("/sync")) return handleSync(req, res, url, user);
+  if (at === "/recommend") return handleRecommend(req, res, user);
   if (at === "/subtitles/external" || at.startsWith("/subtitles/external/")) {
     return handleExternal(req, res, url);
   }

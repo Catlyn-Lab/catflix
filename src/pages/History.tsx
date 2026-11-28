@@ -1,9 +1,10 @@
-import { createResource, For, Show } from "solid-js";
+import { createResource, createSignal, For, Show } from "solid-js";
 import type { Item } from "../lib/api";
 import { account, call, canSignIn, signIn } from "../lib/account";
 import { t } from "../lib/i18n";
 import { watchedTitles } from "../lib/store";
-import { Card, Empty, SkeletonGrid } from "../components/ui";
+import { Card, Close, Empty, notify, SkeletonGrid } from "../components/ui";
+import { forgetAll, forgetTitle } from "../lib/titles";
 
 type Row = { titleKey: string; title?: string | null; poster?: string | null; watchedAt: number };
 
@@ -35,7 +36,23 @@ export default function History() {
       return response.ok ? ((await response.json()) as { items: Row[] }).items : localRows();
     },
   );
-  const items = () => (rows() ?? []).map(toItem).filter((item): item is Item => item !== null);
+  const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
+  const items = () =>
+    (rows() ?? [])
+      .map(toItem)
+      .filter((item): item is Item => item !== null && !hidden().has(`${item.type}:${item.id}`));
+
+  const remove = async (item: Item) => {
+    setHidden((known) => new Set([...known, `${item.type}:${item.id}`]));
+    await forgetTitle(item.type, item.id);
+    notify(t("history.removed"));
+  };
+  const clearAll = async () => {
+    if (!confirm(t("history.clearConfirm"))) return;
+    setHidden(new Set(items().map((item) => `${item.type}:${item.id}`)));
+    await forgetAll();
+    notify(t("history.cleared"));
+  };
 
   return (
     <div class="wrap">
@@ -56,7 +73,25 @@ export default function History() {
           fallback={<Empty title={t("history.emptyTitle")} hint={t("history.emptyHint")} />}
         >
           <div class="grid">
-            <For each={items()}>{(item) => <Card item={item} />}</For>
+            <For each={items()}>
+              {(item) => (
+                <div class="card-shell">
+                  <Card item={item} />
+                  <button
+                    class="icon-btn card-remove"
+                    aria-label={t("history.removeTitle", { title: item.title })}
+                    onClick={() => void remove(item)}
+                  >
+                    <Close />
+                  </button>
+                </div>
+              )}
+            </For>
+          </div>
+          <div class="row-actions history-actions">
+            <button class="btn btn-ghost" onClick={() => void clearAll()}>
+              {t("history.clear")}
+            </button>
           </div>
         </Show>
       </Show>

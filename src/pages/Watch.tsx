@@ -11,6 +11,7 @@ import {
 } from "../lib/sources";
 import { episodeLabel } from "../lib/format";
 import Player from "../components/Player";
+import { recordTitle } from "../lib/titles";
 import { t } from "../lib/i18n";
 import { Back, State } from "../components/ui";
 
@@ -45,7 +46,11 @@ export function WatchMovie() {
   const params = useParams<{ id: string }>();
   const [found] = createResource(
     () => params.id,
-    (id) => details("movie", id),
+    async (id) => {
+      const item = await details("movie", id);
+      recordTitle("movie", id, item);
+      return item;
+    },
   );
 
   return (
@@ -107,6 +112,7 @@ export function WatchEpisode() {
       const episode = episodes.find((entry) => entry.episode_number === query.episode);
       if (!episode) throw new Error(`episode ${query.episode} is not listed`);
       const following = episodes.find((entry) => entry.episode_number === query.episode + 1);
+      recordTitle(kind(), query.id, show);
       return { show, episode, next: following };
     },
   );

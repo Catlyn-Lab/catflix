@@ -138,6 +138,15 @@ const MIGRATIONS = [
   );
   CREATE INDEX user_items_since ON user_items(user_id, updated_at);
   `,
+  // 5: the last "Top picks for you" answer per viewer (see recommend.mjs).
+  `
+  CREATE TABLE recommendations (
+    user_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    hash        TEXT NOT NULL,
+    json        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+  `,
 ];
 
 const current = db.prepare("PRAGMA user_version").get().user_version;

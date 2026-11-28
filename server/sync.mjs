@@ -108,7 +108,9 @@ export async function handleSync(req, res, url, user) {
           item.deleted ? 1 : 0,
           updatedAt,
         );
-        if (position > 0 || item.deleted) {
+        // A removed record (watched again from the start, or removed from history) leaves the
+        // history as it is; removing a title from history has its own route.
+        if (position > 0 && !item.deleted) {
           upsertHistory.run(
             user.id,
             titleKey(key),
@@ -172,8 +174,16 @@ export async function handleSync(req, res, url, user) {
     return send(res, 200, { items: rows });
   }
 
+  if (route === "/sync/history" && req.method === "DELETE" && url.searchParams.get("key")) {
+    const key = text(url.searchParams.get("key"), 200);
+    db.prepare("DELETE FROM history WHERE user_id = ? AND title_key = ?").run(user.id, key);
+    db.prepare("DELETE FROM recommendations WHERE user_id = ?").run(user.id);
+    return send(res, 200, { ok: true });
+  }
+
   if (route === "/sync/history" && req.method === "DELETE") {
     db.prepare("DELETE FROM history WHERE user_id = ?").run(user.id);
+    db.prepare("DELETE FROM recommendations WHERE user_id = ?").run(user.id);
     db.prepare(
       "UPDATE user_items SET deleted = 1, json = NULL, updated_at = ? WHERE user_id = ? AND list = 'titles'",
     ).run(Date.now(), user.id);

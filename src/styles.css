@@ -2918,3 +2918,8 @@ html[data-device="tv"] .segmented button:focus-visible {
     opacity: 1;
   }
 }
+
+.history-actions {
+  margin-top: 2rem;
+  justify-content: center;
+}

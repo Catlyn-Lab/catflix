@@ -161,6 +161,8 @@ async function run(id, cues, row) {
   };
   try {
     const workers = row.method === "ai" ? config.ai.concurrency : 1;
+    // The first AI batch goes alone: it writes the prompt cache that the batches after it read.
+    if (row.method === "ai" && batches.length > 1) await translate(batches[next++]);
     await Promise.all(Array.from({ length: Math.min(workers, batches.length) }, worker));
     finish.run("ready", null, Date.now(), id);
   } catch (error) {
