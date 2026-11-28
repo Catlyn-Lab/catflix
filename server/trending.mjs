@@ -193,20 +193,21 @@ async function netflixRows() {
 
 /** Popular titles on another platform, from TMDB's provider data (ids are Catflix's own). */
 async function providerRows() {
-  const { tmdbKey, tmdbUrl, providers, providerRegion } = config.trending;
-  if (!tmdbKey) return [];
+  const { tmdbKey, tmdbToken, tmdbUrl, providers, providerRegion } = config.trending;
+  if (!tmdbKey && !tmdbToken) return [];
   const rows = [];
   for (const provider of providers) {
     for (const scope of ["movie", "tv"]) {
       const items = await cached(`provider:${provider.id}:${scope}:${providerRegion}`, async () => {
         const query = new URLSearchParams({
-          api_key: tmdbKey,
+          ...(tmdbToken ? {} : { api_key: tmdbKey }),
           watch_region: providerRegion,
           with_watch_providers: String(provider.id),
           sort_by: "popularity.desc",
           page: "1",
         });
         const response = await fetch(`${tmdbUrl}/discover/${scope}?${query}`, {
+          headers: tmdbToken ? { Authorization: `Bearer ${tmdbToken}`, accept: "application/json" } : {},
           signal: AbortSignal.timeout(TIMEOUT),
         });
         if (!response.ok) throw new Error(`TMDB answered ${response.status}`);

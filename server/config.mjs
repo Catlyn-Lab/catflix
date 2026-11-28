@@ -48,6 +48,8 @@ export const config = {
     dramaCountries: list(env.DRAMA_TRENDING_COUNTRIES || "KR,TW,TH"),
     // Other platforms need TMDB's watch-provider data: name:providerId pairs, in a region.
     tmdbKey: env.TMDB_API_KEY ?? "",
+    // TMDB's "API Read Access Token" (sent as a Bearer header); used instead of the key when set.
+    tmdbToken: env.TMDB_READ_TOKEN ?? "",
     tmdbUrl: trimSlash(env.TMDB_API_URL || "https://api.themoviedb.org/3"),
     providers: list(env.TRENDING_PROVIDERS || "disney:337,max:1899,prime:9,apple:350").map((pair) => {
       const [name, id] = pair.split(":");
