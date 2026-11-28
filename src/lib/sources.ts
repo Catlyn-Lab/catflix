@@ -225,7 +225,8 @@ async function animeFilter(mode: AnimeMode, page: number, genre?: number) {
 
 export async function animeList(mode: AnimeMode, page = 1, genre?: number) {
   // In the app the site's own filter is read, so genre and "ongoing" really filter. Elsewhere,
-  // or if that page fails, the bridge's lists stand in (they ignore the genre).
+  // Catflix's server reads that page; only if both fail do the bridge's lists stand in (they
+  // ignore the genre).
   if (isNative()) {
     try {
       const result = await animeFilter(mode, page, genre);
@@ -233,6 +234,18 @@ export async function animeList(mode: AnimeMode, page = 1, genre?: number) {
     } catch {
       /* fall through to the bridge */
     }
+  }
+  // The website and televisions: Catflix's server reads the same filtered list for them.
+  try {
+    const response = await fetch(backendUrl(`/anime/list?${params({ mode, page, genre })}`), {
+      headers: { accept: "application/json" },
+    });
+    if (response.ok) {
+      const result = (await response.json()) as { items: Item[]; pages: number };
+      if (result.items?.length) return result;
+    }
+  } catch {
+    /* fall through to the bridge */
   }
   const payload = await bridged<BridgePage>(`/list?${params({ mode, page, genre })}`);
   const items = (payload.results ?? []).map(animeItem);
@@ -370,6 +383,8 @@ export const DRAMA_REGIONS: { id: number; name: string }[] = [
   { id: 37, name: "Thailand" },
   { id: 16, name: "Japan" },
   { id: 14, name: "Hong Kong" },
+  { id: 40, name: "Taiwan" },
+  { id: 13, name: "United States" },
   { id: 15, name: "Hollywood" },
 ];
 
@@ -447,6 +462,43 @@ export async function dramaList(page = 1, region?: number, kind?: number, state?
   // The relayed answer carries no total count, so a full page means "there may be one more".
   const pages = posts.length < 40 ? page : page + 1;
   return { items: posts.map((post) => dramaItem(post, posters)), pages };
+}
+
+/** The genres Catflix's server worked out for the dramas (see `server/dramaGenres.mjs`). */
+export async function dramaGenres(): Promise<{ id: string; count: number }[]> {
+  const response = await fetch(backendUrl("/drama/genres"), { headers: { accept: "application/json" } });
+  if (!response.ok) return [];
+  return ((await response.json()) as { genres?: { id: string; count: number }[] }).genres ?? [];
+}
+
+/** One page (40) of the dramas of a genre, with the region, kind and state filters too. */
+export async function dramaListByGenre(
+  genre: string,
+  page = 1,
+  region?: number,
+  kind?: number,
+  state?: number,
+) {
+  const response = await fetch(backendUrl(`/drama/genres?${params({ genre, region, kind, state })}`), {
+    headers: { accept: "application/json" },
+  });
+  if (!response.ok) throw new Error(`Catflix could not read this genre (${response.status})`);
+  const { ids } = (await response.json()) as { ids: number[] };
+  const slice = ids.slice((page - 1) * 40, page * 40);
+  if (!slice.length) return { items: [] as Item[], pages: 1 };
+  const posts = await readJson<WpPost[]>(
+    `${DRAMA}/wp-json/wp/v2/posts?${params({
+      per_page: slice.length,
+      include: slice.join(","),
+      orderby: "include",
+      _fields: "id,slug,title,date,featured_media,categories,meta",
+    })}`,
+  );
+  const posters = await postersFor(posts.map((post) => post.featured_media ?? 0));
+  return {
+    items: posts.map((post) => dramaItem(post, posters)),
+    pages: Math.max(1, Math.ceil(ids.length / 40)),
+  };
 }
 
 export async function dramaSearch(term: string) {

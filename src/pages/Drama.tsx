@@ -1,7 +1,14 @@
 import { createResource, createSignal, For, Show } from "solid-js";
 import type { Item } from "../lib/api";
-import { DRAMA_KINDS, DRAMA_REGIONS, DRAMA_STATES, dramaList } from "../lib/sources";
-import { t } from "../lib/i18n";
+import {
+  DRAMA_KINDS,
+  DRAMA_REGIONS,
+  DRAMA_STATES,
+  dramaGenres,
+  dramaList,
+  dramaListByGenre,
+} from "../lib/sources";
+import { phraseOr, t } from "../lib/i18n";
 import { Card, Empty, SkeletonGrid, State } from "../components/ui";
 import { trendingFor } from "../lib/trending";
 
@@ -13,16 +20,45 @@ export default function Drama() {
 
   // "Trending now": the dramas popular on the platforms this week (see trending.ts).
   const [trending, setTrending] = createSignal(false);
+  // Genres worked out by Catflix's server (the drama catalogue has none of its own).
+  const [genre, setGenre] = createSignal<string | null>(null);
+  const [genres] = createResource(() => dramaGenres().catch(() => []));
   const [result, resultCtl] = createResource(
-    () => ({ region: region(), kind: kind(), state: state(), page: page(), trending: trending() }),
+    () => ({
+      region: region(),
+      kind: kind(),
+      state: state(),
+      page: page(),
+      trending: trending(),
+      genre: genre(),
+    }),
     async (query) =>
       query.trending
         ? { items: (await trendingFor("drama"))[0]?.items ?? [], pages: 1 }
-        : dramaList(query.page, query.region ?? undefined, query.kind ?? undefined, query.state ?? undefined),
+        : query.genre
+          ? dramaListByGenre(
+              query.genre,
+              query.page,
+              query.region ?? undefined,
+              query.kind ?? undefined,
+              query.state ?? undefined,
+            )
+          : dramaList(
+              query.page,
+              query.region ?? undefined,
+              query.kind ?? undefined,
+              query.state ?? undefined,
+            ),
   );
 
-  const pick = (patch: { region?: number | null; kind?: number | null; state?: number | null }) => {
+  const pick = (patch: {
+    region?: number | null;
+    kind?: number | null;
+    state?: number | null;
+    genre?: string | null;
+  }) => {
     setTrending(false);
+    if (patch.genre !== undefined) setGenre(patch.genre);
     if (patch.region !== undefined) setRegion(patch.region);
     if (patch.kind !== undefined) setKind(patch.kind);
     if (patch.state !== undefined) setState(patch.state);
@@ -66,6 +102,24 @@ export default function Drama() {
           </For>
         </div>
       </header>
+
+      <Show when={genres()?.length}>
+        <div class="filters" role="group" aria-label={t("browse.genre")}>
+          <button data-active={genre() === null || undefined} onClick={() => pick({ genre: null })}>
+            {t("browse.allGenres")}
+          </button>
+          <For each={genres()}>
+            {(entry) => (
+              <button
+                data-active={genre() === entry.id || undefined}
+                onClick={() => pick({ genre: entry.id })}
+              >
+                {phraseOr(`dramaGenre.${entry.id}`, entry.id)}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
 
       <div class="filters" role="group" aria-label={t("drama.region")}>
         <button data-active={region() === null || undefined} onClick={() => pick({ region: null })}>
