@@ -2,6 +2,7 @@ import Hls from "hls.js";
 import { useNavigate } from "@solidjs/router";
 import { createEffect, createResource, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { details, streams, type Item, type Source } from "../lib/api";
+import { config } from "../lib/config";
 import { isTouch } from "../lib/device";
 import { rating, streamUrl, year } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -103,12 +104,16 @@ export default function Hero(props: { items: Item[] }) {
   const sourceOf = (slide: Item) => {
     const key = `${slide.type}:${slide.id}`;
     if (!found.has(key)) {
+      // Opening a film or series copy is a full playback session (a pre-roll and a check), far
+      // too heavy for a preview: those slides keep their picture.
       const lookup =
-        slide.type === "movie"
-          ? streams("movie", slide.id)
-          : slide.type === "tv"
-            ? streams("tv", slide.id, 1, 1)
-            : Promise.resolve(null);
+        config.movieSite && (slide.type === "movie" || slide.type === "tv")
+          ? Promise.resolve(null)
+          : slide.type === "movie"
+            ? streams("movie", slide.id)
+            : slide.type === "tv"
+              ? streams("tv", slide.id, 1, 1)
+              : Promise.resolve(null);
       found.set(
         key,
         lookup.then((payload) => payload?.sources?.find((entry) => entry.url) ?? null).catch(() => null),

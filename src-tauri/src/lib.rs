@@ -491,7 +491,7 @@ const PLAYBACK_SCRIPT: &str = r#"
 /// the site's own app does it: in a WebView on that host. The window is hidden and thrown away
 /// after each unlock; a signed playlist lasts one session, so nothing is worth keeping.
 #[tauri::command]
-async fn unlock_one<R: tauri::Runtime>(
+async fn unlock_playback<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     site: String,
     api: String,
@@ -579,6 +579,8 @@ async fn unlock_one<R: tauri::Runtime>(
         .and_then(|parsed| parsed.host_str().map(str::to_lowercase))
         .is_some_and(|host| media.iter().any(|domain| host == *domain || host.ends_with(&format!(".{domain}"))));
     if !trusted {
+        #[cfg(debug_assertions)]
+        eprintln!("[unlock] refused {} (media hosts: {media:?})", url.chars().take(60).collect::<String>());
         return Err("the copy came from an unexpected address".into());
     }
     Ok(Playable {
@@ -624,8 +626,29 @@ fn context() -> tauri::Context {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![native_get, open_external, unlock_one])
+        .invoke_handler(tauri::generate_handler![native_get, open_external, unlock_playback])
         .setup(|app| {
+            // Development: `CATFLIX_SELFTEST_ROUTE=/watch/movie/<slug>` opens that page in the main
+            // window and prints what the player shows, and how many windows are open, every 5 s.
+            #[cfg(debug_assertions)]
+            if let Ok(route) = std::env::var("CATFLIX_SELFTEST_ROUTE") {
+                use tauri::Manager;
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                    let Some(main) = handle.get_webview_window("main") else { return };
+                    let _ = main.eval(format!("location.hash = {}", serde_json::to_string(&route).unwrap_or_default()));
+                    for tick in 1..=24 {
+                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                        let windows = handle.webview_windows().len();
+                        let _ = main.eval_with_callback(
+                            "JSON.stringify(location.hash + ' | ' + (document.querySelector('.player, .opening, main') || document.body).innerText.replace(/\\s+/g, ' ').slice(0, 150) + ' | video t=' + ((document.querySelector('video') || {}).currentTime || 0))",
+                            move |value| eprintln!("[route {:>3}s] windows={windows} {value}", tick * 5),
+                        );
+                    }
+                    std::process::exit(0);
+                });
+            }
             // Development self-test: `CATFLIX_SELFTEST_MOVIE=<slug> npm run tauri dev` unlocks
             // that film once, prints the outcome and quits (macOS wants the real event loop).
             #[cfg(debug_assertions)]
@@ -639,7 +662,7 @@ pub fn run() {
                     let api = std::env::var("CATFLIX_SELFTEST_API").unwrap_or(api);
                     let episode = std::env::var("CATFLIX_SELFTEST_EPISODE").ok().and_then(|value| value.parse().ok());
                     let kind = episode.map(|_| "episode".to_string());
-                    match unlock_one(handle, site, api, kind, movie, episode.map(|_| 1), episode, media).await {
+                    match unlock_playback(handle, site, api, kind, movie, episode.map(|_| 1), episode, media).await {
                         Ok(playable) => eprintln!(
                             "[selftest] OPENED {} {} subtitles",
                             playable.url,

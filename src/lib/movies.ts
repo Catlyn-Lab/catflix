@@ -101,6 +101,63 @@ const item = (entry: Record_): Item => {
   };
 };
 
+/**
+ * Titles saved before this catalogue (history, watch later) and those the home page and trending
+ * rows still list carry the old catalogue's number. Each is matched here once, by title and year,
+ * to this catalogue's slug, and the match is kept.
+ */
+const SLUGS_KEY = "catflix:slugs";
+const slugs: Record<string, string | null> = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(SLUGS_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+})();
+const resolving = new Map<string, Promise<string>>();
+
+const simple = (text: string) =>
+  text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+export async function resolve(type: MediaType, id: string): Promise<string> {
+  if (!/^\d+$/.test(id)) return id;
+  const key = `${type}:${id}`;
+  if (key in slugs) {
+    const known = slugs[key];
+    if (!known) throw new ApiError("this title is not in Catflix's catalogue", 404);
+    return known;
+  }
+  let pending = resolving.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const { details: oldDetails } = await import("./api");
+      const old = await oldDetails(type, id);
+      const year = (old.release_date ?? old.year ?? "").slice(0, 4);
+      const found = await search(old.title);
+      const wanted = simple(old.title);
+      const candidates = found.filter((entry) => entry.type === type && simple(entry.title) === wanted);
+      const match =
+        candidates.find((entry) => entry.year === year) ??
+        (candidates.length === 1 ? candidates[0] : undefined);
+      slugs[key] = match?.id ?? null;
+      try {
+        localStorage.setItem(SLUGS_KEY, JSON.stringify(slugs));
+      } catch {
+        /* storage full: match again next time */
+      }
+      if (!match) throw new ApiError("this title is not in Catflix's catalogue", 404);
+      return match.id;
+    })();
+    resolving.set(key, pending);
+    pending.catch(() => resolving.delete(key));
+  }
+  return pending;
+}
+
 /** How the browse page's order maps onto the catalogue's own. */
 const ORDERS: Record<string, string> = { popular: "views", rating: "rating", new: "latest" };
 
@@ -131,7 +188,8 @@ export const QUALITIES: Copy[] = ["4K", "BLU-RAY", "WEB-DL"];
 
 export const RELATIVE: Record<string, string> = { "4K": "4K", "BLU-RAY": "BLU-RAY", "WEB-DL": "WEB-DL" };
 
-export async function details(type: MediaType, id: string): Promise<Details> {
+export async function details(type: MediaType, given: string): Promise<Details> {
+  const id = await resolve(type, given);
   const record = await read<
     Record_ & {
       seasons?: { seasonNumber: number; name?: string; episodeCount?: number; episodes?: Record_[] }[];
@@ -193,7 +251,8 @@ type SeasonRecord = {
   };
 };
 
-export async function season(id: string, number: number): Promise<Season & { episodes: Episode[] }> {
+export async function season(given: string, number: number): Promise<Season & { episodes: Episode[] }> {
+  const id = await resolve("tv", given);
   const record = await read<SeasonRecord>(`/api/series/${encodeURIComponent(id)}/season/${number}`);
   const found = record.season;
   return {
@@ -216,7 +275,8 @@ export async function season(id: string, number: number): Promise<Season & { epi
   };
 }
 
-export async function related(type: MediaType, id: string) {
+export async function related(type: MediaType, given: string) {
+  const id = await resolve(type, given);
   const payload = await read<{ data: Record_[] } | Record_[]>(
     `/api/${type === "movie" ? "movies" : "series"}/${encodeURIComponent(id)}/related`,
   );
@@ -272,6 +332,7 @@ export async function streams(
     return { success: true, provider: "catalogue", sources: [], subtitles: [] };
   }
   const contentType = type === "tv" ? "episode" : "movie";
+  const slug = await resolve(type, id);
   if (type === "tv") {
     // The page numbers episodes itself, so there is nothing to look up: send the index along.
     const record = await details("tv", id).catch(() => null);
@@ -281,9 +342,10 @@ export async function streams(
 
   const unlocked = await unlock(
     contentType,
-    id,
+    slug,
     type === "tv" ? (seasonNumber ?? 1) : undefined,
     type === "tv" ? (episodeNumber ?? 1) : undefined,
+    media,
   );
   if (!unlocked?.url) return { success: true, provider: "catalogue", sources: [], subtitles: [] };
   remember(unlocked.url);
