@@ -9,6 +9,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 
+
 use serde::Serialize;
 use tauri::http::{header, Request, Response, StatusCode};
 
@@ -343,6 +344,262 @@ fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
 /// Catflix's own server (`VITE_BACKEND_URL`), fixed when the app is built.
 const BACKEND: &str = env!("CATFLIX_BACKEND");
 
+/// What the player needs from an unlock: the signed playlist, its subtitles and duration.
+#[derive(Serialize)]
+pub struct Playable {
+    url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subtitles: Option<Vec<Subtitle>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_secs: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct Subtitle {
+    url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+}
+
+/// The page code that runs inside the hidden window, before the site's own scripts. It is the
+/// app side of the playback session: open the gate, answer its check, redeem the claim, and leave
+/// the result in `window.__CATFLIX_RESULT` for the command to pick up. Nothing of the site's own
+/// player is drawn.
+const PLAYBACK_SCRIPT: &str = r#"
+(() => {
+  const kind = window.__CATFLIX_KIND, slug = window.__CATFLIX_ID;
+  const season = window.__CATFLIX_SEASON || 1, episode = window.__CATFLIX_EPISODE || 1;
+  // The site answers the same API on its own origin, which is what its own player calls: no
+  // cross-origin request, so nothing for WebKit to refuse.
+  const api = location.origin + new URL(window.__CATFLIX_API).pathname.replace(/\/+$/, "");
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let step = "start";
+  const fail = (error) =>
+    (window.__CATFLIX_RESULT = {
+      state: "error",
+      error: String((error && error.message) || error),
+      step,
+      page: location.href + " | " + document.title,
+    });
+  const json = async (response) => {
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || "the source answered " + response.status);
+    return body;
+  };
+  const turnstileReady = async () => {
+    for (let i = 0; i < 60; i++) {
+      if (window.turnstile) return;
+      if (i === 0) {
+        const script = document.createElement("script");
+        script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+        document.head.append(script);
+      }
+      await sleep(250);
+    }
+    throw new Error("the source's check did not load");
+  };
+  const token = (siteKey) =>
+    new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (value, error) => {
+        if (settled) return;
+        settled = true;
+        error ? reject(error) : resolve(value);
+      };
+      const box = document.createElement("div");
+      box.style.cssText = "position:fixed;left:-9999px;top:0;width:300px";
+      document.body.append(box);
+      setTimeout(() => done(null, new Error("the check timed out")), 70000);
+      turnstile.render(box, {
+        sitekey: siteKey,
+        action: "play",
+        language: "en",
+        callback: (value) => done(value),
+        "error-callback": (code) => done(null, new Error("the check failed: " + code)),
+      });
+    });
+  (async () => {
+    // Initialisation scripts run before the page has a document to add to.
+    if (document.readyState === "loading") {
+      await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+    }
+    step = "check";
+    await turnstileReady();
+    // Playback is keyed by the copy's own id; the app knows titles by their slug.
+    step = "lookup";
+    let id;
+    if (kind === "episode") {
+      const listing = await json(await fetch(api + "/series/" + encodeURIComponent(slug) + "/season/" + season, { credentials: "include" }));
+      const found = ((listing.season && listing.season.episodes) || []).find((entry) => entry.episodeNumber === episode);
+      if (!found) throw new Error("this episode is not listed");
+      id = found.id;
+    } else {
+      id = (await json(await fetch(api + "/movies/" + encodeURIComponent(slug), { credentials: "include" }))).id;
+    }
+    step = "play-info";
+    const info = await json(await fetch(api + "/watch/play-info/" + kind + "/" + id, { credentials: "include" }));
+    if (info.kind !== "gate") throw new Error("the copy opened without a session");
+    // A pre-roll: nothing can be claimed until it has run, so wait it out here.
+    const wait = info.unlockAt - info.serverNow;
+    if (wait > 0) await sleep(wait + 500);
+    step = "check-token";
+    // One check answer per claim; it stays good for a few minutes, so mint it once.
+    const verificationToken = info.verification ? await token(info.verification.siteKey) : undefined;
+    step = "claim";
+    let claim = null;
+    for (let attempt = 0; attempt < 20 && !claim; attempt++) {
+      const answer = await json(await fetch(api + "/watch/session/claim", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ gateToken: info.gateToken, verificationToken }),
+      }));
+      if (answer.kind === "pending") {
+        // The gate holds the claim back a little longer; ask again as it says to.
+        await sleep(Math.min((answer.remainingMs || 2000) + 250, 6000));
+        continue;
+      }
+      claim = answer.claim;
+    }
+    if (!claim) throw new Error("the copy would not open");
+    step = "redeem";
+    const opened = await json(await fetch(api + "/watch/session/redeem", {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ claim, mode: "browser" }),
+    }));
+    if (!opened.url) throw new Error(opened.error || "the copy could not be opened");
+    window.__CATFLIX_RESULT = {
+      state: "opened",
+      url: opened.url,
+      subtitles: (opened.subtitles || []).map((entry) => ({ url: entry.path, lang: entry.lang, label: entry.label })),
+      title: opened.title,
+      durationSecs: opened.duration,
+    };
+  })().catch(fail);
+})();
+"#;
+
+/// Unlock one copy of a film or episode and hand back its signed playlist.
+///
+/// Playback is gated by a Cloudflare check bound to the site's own host, so it is done the way
+/// the site's own app does it: in a WebView on that host. The window is hidden and thrown away
+/// after each unlock; a signed playlist lasts one session, so nothing is worth keeping.
+#[tauri::command]
+async fn unlock_one<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    site: String,
+    api: String,
+    content_type: Option<String>,
+    content_id: String,
+    season: Option<u32>,
+    episode: Option<u32>,
+    media: Option<Vec<String>>,
+) -> Result<Playable, String> {
+    if reqwest::Url::parse(&site).is_err() || reqwest::Url::parse(&api).is_err() {
+        return Err("the film source is not set".into());
+    }
+    let media: Vec<String> = media.unwrap_or_default();
+    let kind = if content_type.as_deref() == Some("episode") { "episode" } else { "movie" };
+    let page = if kind == "episode" {
+        format!(
+            "{site}/series/{content_id}/season/{}/episode/{}",
+            season.unwrap_or(1),
+            episode.unwrap_or(1)
+        )
+    } else {
+        format!("{site}/movie/{content_id}")
+    };
+    let url = tauri::Url::parse(&page).map_err(|error| error.to_string())?;
+    let label = format!(
+        "playback{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis())
+            .unwrap_or_default()
+    );
+
+    let window = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(url))
+        .title("Catflix playback")
+        .visible(false)
+        .skip_taskbar(true)
+        .focused(false)
+        .initialization_script(&format!(
+            "window.__CATFLIX_API = {}; window.__CATFLIX_KIND = {}; window.__CATFLIX_ID = {}; window.__CATFLIX_SEASON = {}; window.__CATFLIX_EPISODE = {};",
+            serde_json::to_string(&api).unwrap_or_default(),
+            serde_json::to_string(kind).unwrap_or_default(),
+            serde_json::to_string(&content_id).unwrap_or_default(),
+            season.unwrap_or(1),
+            episode.unwrap_or(1)
+        ))
+        .initialization_script(PLAYBACK_SCRIPT)
+        .build()
+        .map_err(|error| error.to_string())?;
+
+    // Poll the answer: the page leaves it in a variable, and reading it needs no IPC permission
+    // (which a remote page would not hold).
+    let answer = Arc::new(Mutex::new(None));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(95);
+    while answer.lock().unwrap().is_none() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let slot = answer.clone();
+        let _ = window.eval_with_callback("JSON.stringify(window.__CATFLIX_RESULT || null)", move |value| {
+            if value != "null" && !value.is_empty() {
+                // The page's answer is a JSON string, handed over JSON-encoded once more.
+                let parsed = serde_json::from_str::<serde_json::Value>(&value).ok().and_then(|outer| match outer {
+                    serde_json::Value::String(inner) => serde_json::from_str(&inner).ok(),
+                    other => Some(other),
+                });
+                if let Some(parsed) = parsed.filter(|value| !value.is_null()) {
+                    *slot.lock().unwrap() = Some(parsed);
+                }
+            }
+        });
+    }
+    let result = answer.lock().unwrap().take();
+
+    let Some(message) = result else {
+        let _ = window.destroy();
+        return Err("the source was too slow to open this copy".into());
+    };
+    let _ = window.destroy();
+    if message["state"] != "opened" {
+        #[cfg(debug_assertions)]
+        eprintln!("[unlock] {message}");
+        return Err(message["error"].as_str().unwrap_or("the copy could not be opened").to_string());
+    }
+    let url = message["url"].as_str().unwrap_or_default().to_string();
+    let trusted = reqwest::Url::parse(&url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_lowercase))
+        .is_some_and(|host| media.iter().any(|domain| host == *domain || host.ends_with(&format!(".{domain}"))));
+    if !trusted {
+        return Err("the copy came from an unexpected address".into());
+    }
+    Ok(Playable {
+        url,
+        subtitles: message["subtitles"].as_array().map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| {
+                    Some(Subtitle {
+                        url: entry["url"].as_str()?.to_string(),
+                        lang: entry["lang"].as_str().map(str::to_string),
+                        label: entry["label"].as_str().map(str::to_string),
+                    })
+                })
+                .collect()
+        }),
+        title: message["title"].as_str().map(str::to_string),
+        duration_secs: message["durationSecs"].as_u64(),
+    })
+}
+
 /// Open a page of Catflix's server in the system browser: Google sign-in happens there. The
 /// opener plugin does it on every platform, Android included (where `open`/`xdg-open` don't exist).
 #[tauri::command]
@@ -358,17 +615,49 @@ fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// The app's configuration and assets, generated once (the macro may appear only once per crate).
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![native_get, open_external])
+        .invoke_handler(tauri::generate_handler![native_get, open_external, unlock_one])
+        .setup(|app| {
+            // Development self-test: `CATFLIX_SELFTEST_MOVIE=<slug> npm run tauri dev` unlocks
+            // that film once, prints the outcome and quits (macOS wants the real event loop).
+            #[cfg(debug_assertions)]
+            if let Ok(movie) = std::env::var("CATFLIX_SELFTEST_MOVIE") {
+                let handle = app.handle().clone();
+                let site = option_env!("VITE_MOVIE_SITE").unwrap_or_default().to_string();
+                let api = option_env!("VITE_MOVIE_API").unwrap_or_default().to_string();
+                let media = std::env::var("CATFLIX_SELFTEST_MEDIA").ok().map(|value| value.split(',').map(str::to_string).collect());
+                tauri::async_runtime::spawn(async move {
+                    let site = std::env::var("CATFLIX_SELFTEST_SITE").unwrap_or(site);
+                    let api = std::env::var("CATFLIX_SELFTEST_API").unwrap_or(api);
+                    let episode = std::env::var("CATFLIX_SELFTEST_EPISODE").ok().and_then(|value| value.parse().ok());
+                    let kind = episode.map(|_| "episode".to_string());
+                    match unlock_one(handle, site, api, kind, movie, episode.map(|_| 1), episode, media).await {
+                        Ok(playable) => eprintln!(
+                            "[selftest] OPENED {} {} subtitles",
+                            playable.url,
+                            playable.subtitles.as_ref().map(Vec::len).unwrap_or(0)
+                        ),
+                        Err(error) => eprintln!("[selftest] FAILED {error}"),
+                    }
+                    std::process::exit(0);
+                });
+            }
+            Ok(())
+        })
         .register_asynchronous_uri_scheme_protocol("stream", |_context, request, responder| {
             tauri::async_runtime::spawn(async move {
                 responder.respond(relay(request).await);
             });
         })
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("error while running Catflix");
 }
 

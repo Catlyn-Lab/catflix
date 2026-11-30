@@ -2,7 +2,8 @@ import { createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { track } from "../lib/analytics";
 import { useSearchParams } from "@solidjs/router";
 import { clean } from "../lib/format";
-import { search, type Item } from "../lib/api";
+import type { Item } from "../lib/api";
+import { search } from "../lib/movies";
 import { animeSearch, dramaSearch } from "../lib/sources";
 import { t } from "../lib/i18n";
 import { Card, Close, Empty, Search as SearchIcon, SkeletonGrid, State } from "../components/ui";
@@ -18,13 +19,13 @@ export default function SearchPage() {
     async (query) => {
       // The catalogue is one source; anime and dramas have their own, and all three answer at once.
       const [catalogue, anime, drama] = await Promise.all([
-        search(query).catch(() => ({ results: [] })),
+        search(query).catch(() => []),
         animeSearch(query).catch(() => []),
         dramaSearch(query).catch(() => []),
       ]);
-      const total = (catalogue.results ?? []).length + anime.length + drama.length;
+      const total = catalogue.length + anime.length + drama.length;
       track("search", { query: query.slice(0, 100), results: total });
-      return { catalogue: clean(catalogue.results), anime, drama, total };
+      return { catalogue: clean(catalogue), anime, drama, total };
     },
   );
 

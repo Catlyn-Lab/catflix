@@ -10,6 +10,10 @@ const SOURCES: &[&str] = &[
     "VITE_DRAMA_SITE",
     "VITE_DRAMA_PLAYLISTS",
     "VITE_LOCKED_HOSTS",
+    "VITE_MOVIE_SITE",
+    "VITE_MOVIE_API",
+    // Where the signed playlists and their segments come from.
+    "VITE_MOVIE_MEDIA",
 ];
 
 fn main() {

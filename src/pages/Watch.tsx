@@ -1,6 +1,7 @@
 import { useParams } from "@solidjs/router";
 import { createResource, Show } from "solid-js";
-import { details, season, type Details, type Episode } from "../lib/api";
+import { type Details, type Episode } from "../lib/api";
+import * as movies from "../lib/movies";
 import { downloadId, offlineCopy } from "../lib/downloads";
 import {
   animeDetails,
@@ -49,7 +50,7 @@ export function WatchMovie() {
     () => params.id,
     async (id) => {
       try {
-        const item = await details("movie", id);
+        const item = await movies.details("movie", id);
         recordTitle("movie", id, item);
         return item;
       } catch (error) {
@@ -96,13 +97,13 @@ type Kind = "tv" | "anime" | "drama";
 const loadShow = async (kind: Kind, id: string) => {
   if (kind === "anime") return animeDetails(id);
   if (kind === "drama") return dramaDetails(id);
-  return details("tv", id);
+  return movies.details("tv", id);
 };
 
 const loadEpisodes = async (kind: Kind, id: string, seasonNumber: number) => {
   if (kind === "anime") return animeEpisodes(id);
   if (kind === "drama") return dramaEpisodes(id);
-  return season(id, seasonNumber);
+  return movies.season(id, seasonNumber);
 };
 
 /** `#/watch/episode/:kind/:seriesId/:season/:episode` */

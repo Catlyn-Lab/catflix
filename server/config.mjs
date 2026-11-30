@@ -34,6 +34,8 @@ export const config = {
   },
 
   catalogueHosts: list(env.VITE_CATALOGUE_HOSTS),
+  /** Films and series catalogue (read for the website, which it gives no CORS). */
+  movieApi: trimSlash(env.VITE_MOVIE_API),
   animeBridge: trimSlash(env.VITE_ANIME_BRIDGE),
   dramaSite: trimSlash(env.VITE_DRAMA_SITE),
   animeSite: trimSlash(env.VITE_ANIME_SITE),

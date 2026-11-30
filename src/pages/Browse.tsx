@@ -1,20 +1,28 @@
 import { createResource, createSignal, For, Show } from "solid-js";
 import { clean } from "../lib/format";
-import { discover, genres as fetchGenres, type Item, type MediaType } from "../lib/api";
+import type { Item, MediaType } from "../lib/api";
+import {
+  genres as fetchGenres,
+  list as listMovies,
+  QUALITIES,
+  type Copy,
+  type MovieOrder,
+} from "../lib/movies";
 import { genreName, t, type Phrase } from "../lib/i18n";
 import { Card, Empty, SkeletonGrid, State } from "../components/ui";
 import { trendingFor } from "../lib/trending";
 import { track } from "../lib/analytics";
 
-const ORDERS: { id: string; label: Phrase }[] = [
+const ORDERS: { id: MovieOrder; label: Phrase }[] = [
   { id: "popular", label: "browse.popular" },
   { id: "rating", label: "browse.topRated" },
   { id: "new", label: "browse.newest" },
 ];
 
 export default function Browse(props: { type: MediaType }) {
-  const [genre, setGenre] = createSignal<number | null>(null);
-  const [order, setOrder] = createSignal("popular");
+  const [genre, setGenre] = createSignal<string | null>(null);
+  const [copy, setCopy] = createSignal<Copy | null>(null);
+  const [order, setOrder] = createSignal<MovieOrder>("popular");
   const [page, setPage] = createSignal(1);
 
   const [genreList] = createResource(fetchGenres);
@@ -26,28 +34,34 @@ export default function Browse(props: { type: MediaType }) {
   );
 
   const [result, resultCtl] = createResource(
-    () => ({ genre: genre(), order: order(), page: page(), type: props.type, trend: trend() }),
+    () => ({ genre: genre(), copy: copy(), order: order(), page: page(), type: props.type, trend: trend() }),
     async (query) => {
       if (query.trend) {
         const row = (await trendingFor(query.type)).find((entry) => entry.id === query.trend);
         return { items: row?.items ?? [], pages: 1 };
       }
-      const payload = await discover(query.type, query.page, query.genre ?? undefined);
-      let items = clean(payload.results);
-      if (query.order === "rating") {
-        items = items.sort((a, b) => Number(b.rating ?? 0) - Number(a.rating ?? 0));
-      } else if (query.order === "new") {
-        items = items.sort((a, b) => String(b.year ?? "").localeCompare(String(a.year ?? "")));
-      }
-      return { items, pages: payload.totalPages ?? 1 };
+      const payload = await listMovies(
+        query.type,
+        query.page,
+        query.order,
+        query.genre ?? undefined,
+        query.copy ?? undefined,
+      );
+      return { items: clean(payload.items), pages: payload.pages };
     },
   );
 
-  const pick = (patch: { genre?: number | null; order?: string; trend?: string | null }) => {
+  const pick = (patch: {
+    genre?: string | null;
+    copy?: Copy | null;
+    order?: MovieOrder;
+    trend?: string | null;
+  }) => {
     track("filter_used", { page: props.type, ...patch });
     if (patch.trend !== undefined) setTrend(patch.trend);
-    else if (patch.genre !== undefined) setTrend(null);
+    else if (patch.genre !== undefined || patch.copy !== undefined) setTrend(null);
     if (patch.genre !== undefined) setGenre(patch.genre);
+    if (patch.copy !== undefined) setCopy(patch.copy);
     if (patch.order !== undefined) setOrder(patch.order);
     setPage(1);
   };
@@ -99,13 +113,26 @@ export default function Browse(props: { type: MediaType }) {
         >
           {t("browse.allGenres")}
         </button>
-        <For each={genreList()?.genres ?? []}>
+        <For each={genreList() ?? []}>
           {(entry) => (
             <button
-              data-active={(genre() === entry.id && !trend()) || undefined}
-              onClick={() => pick({ genre: entry.id })}
+              data-active={(genre() === entry.slug && !trend()) || undefined}
+              onClick={() => pick({ genre: entry.slug })}
             >
               {genreName(entry.name)}
+            </button>
+          )}
+        </For>
+      </div>
+
+      <div class="filters" role="group" aria-label={t("browse.copy")}>
+        <button data-active={copy() === null || undefined} onClick={() => pick({ copy: null })}>
+          {t("browse.anyCopy")}
+        </button>
+        <For each={QUALITIES}>
+          {(quality) => (
+            <button data-active={copy() === quality || undefined} onClick={() => pick({ copy: quality })}>
+              {quality}
             </button>
           )}
         </For>

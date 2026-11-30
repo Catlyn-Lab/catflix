@@ -6,6 +6,7 @@
  */
 
 import { config } from "./config";
+import { streams as movieStreams } from "./movies";
 
 const HOSTS = config.catalogueHosts;
 
@@ -242,14 +243,8 @@ export const season = (id: string, number: number) =>
   get<Season & { episodes: Episode[] }>(`/api/tv/${id}/season/${number}`);
 
 export const streams = (type: MediaType, id: string, seasonNumber?: number, episodeNumber?: number) =>
-  get<Streams>(
-    `/api/stream?${params({
-      type,
-      id,
-      season: seasonNumber,
-      episode: episodeNumber,
-    })}`,
-  );
+  // Films and series have their own source, configured or not (see `movies.ts`).
+  movieStreams(type, id, seasonNumber, episodeNumber, config.movieMedia);
 
 export const availability = (type: MediaType, id: string, provider: string) =>
   get<{ available: boolean; provider?: string; sources?: number; status?: string }>(

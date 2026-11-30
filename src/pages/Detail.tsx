@@ -11,14 +11,8 @@ import {
   runtime,
   year,
 } from "../lib/format";
-import {
-  details,
-  season as fetchSeason,
-  type Details,
-  type Episode,
-  type ExtraType,
-  type MediaType,
-} from "../lib/api";
+import type { Details, Episode, ExtraType, MediaType } from "../lib/api";
+import { details, season as fetchSeason } from "../lib/movies";
 import { animeDetails, animeEpisodes, dramaDetails, dramaEpisodes } from "../lib/sources";
 import { getProgress, lastEpisode } from "../lib/store";
 import { genreName, language, seasonName, t } from "../lib/i18n";
@@ -138,7 +132,8 @@ export default function Detail(props: Props) {
   const copyBadge = () => {
     const best = bestHeight(`${props.type}:${props.id}`);
     return [
-      releaseFormat(current()?.quality)?.label,
+      // The copy's own label, as the source wrote it ("BLU-RAY", "WEB-DL", "4K").
+      current()?.quality && releaseFormat(current()?.quality) ? current()!.quality : "",
       best ? t("detail.upTo", { quality: resolutionLabel(best) }) : "",
     ]
       .filter(Boolean)

@@ -68,6 +68,7 @@ const FORMATS: { label: string; test: RegExp; rank: number }[] = [
   { label: "WEB-DL", test: /\bweb-?(dl)?\b/i, rank: 5 },
   { label: "BluRay", test: /\b(blu-?ray|bd-?rip|brrip|bd)\b/i, rank: 6 },
   { label: "HD", test: /^\s*hd\s*$/i, rank: 5 },
+  { label: "4K", test: /^\s*4k\s*$/i, rank: 7 },
 ];
 
 /** "WEB-DL", "CAM"…, or null when the text names no format. Never guessed. */

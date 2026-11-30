@@ -11,7 +11,8 @@
  * Titles already watched, finished or in progress are never recommended.
  */
 
-import { details, discover, genres as fetchGenres, type Genre, type Item } from "./api";
+import type { Item } from "./api";
+import * as movies from "./movies";
 import { account, call } from "./account";
 import { clean } from "./format";
 import { genreName, language, t } from "./i18n";
@@ -80,11 +81,9 @@ function watchedKeys() {
 const itemKey = (item: Item) => `${item.type}:${item.id}`;
 
 /** The catalogue's genre id for a genre name, per films and series. */
-let genreCache: Promise<Genre[]> | null = null;
+let genreCache: Promise<{ id: string; name: string }[]> | null = null;
 const genreId = async (name: string) => {
-  genreCache ??= fetchGenres()
-    .then((payload) => payload.genres ?? [])
-    .catch(() => []);
+  genreCache ??= movies.genres().catch(() => []);
   return (await genreCache).find((entry) => entry.name.toLowerCase() === name.toLowerCase())?.id;
 };
 
@@ -110,7 +109,7 @@ export async function ruleRows(): Promise<RecRow[]> {
     .sort((a, b) => b.weight - a.weight)
     .slice(0, 2);
   for (const anchor of anchors) {
-    const item = await details(anchor.info.kind as "movie" | "tv", anchor.info.id).catch(() => null);
+    const item = await movies.details(anchor.info.kind as "movie" | "tv", anchor.info.id).catch(() => null);
     const list = fresh(clean([...(item?.recommendations ?? []), ...(item?.similar ?? [])]));
     if (list.length >= 4) {
       rows.push({
@@ -131,7 +130,7 @@ export async function ruleRows(): Promise<RecRow[]> {
     } else {
       const type = mainKind === "tv" || mainKind === "drama" ? "tv" : "movie";
       const id = await genreId(genre);
-      if (id) list = clean((await discover(type, 1, id).catch(() => ({ results: [] }))).results);
+      if (id) list = clean((await movies.list(type, 1, "popular", id).catch(() => ({ items: [] }))).items);
     }
     list = fresh(list);
     if (list.length >= 4) {

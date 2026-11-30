@@ -38,4 +38,8 @@ export const config = {
   lockedHosts: hosts(env.VITE_LOCKED_HOSTS),
   /** Referer the locked hosts expect; the relays send it. */
   lockedReferer: env.VITE_LOCKED_REFERER ?? "",
+  /** Films and series: the catalogue API, and the site whose origin unlocks playback. */
+  movieApi: trimSlash(env.VITE_MOVIE_API),
+  movieSite: trimSlash(env.VITE_MOVIE_SITE),
+  movieMedia: list(env.VITE_MOVIE_MEDIA),
 };
