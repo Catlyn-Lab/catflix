@@ -14,7 +14,6 @@ import Hls, { LoadStats } from "hls.js";
 import { createSignal } from "solid-js";
 import { streams, type Source, type Subtitle } from "./api";
 import { animeStreams, dramaStreams } from "./sources";
-import { signed } from "./movies";
 import { streamUrl } from "./format";
 import { loadCues } from "./captions";
 import { track } from "./analytics";
@@ -232,7 +231,7 @@ function parseMedia(text: string, base: string, prefix: string, dir: string): Me
 }
 
 async function fetchText(url: string, signal?: AbortSignal) {
-  const response = await fetch(signed(url), { signal });
+  const response = await fetch(url, { signal });
   if (!response.ok)
     throw Object.assign(new Error(`the stream answered ${response.status}`), { status: response.status });
   return response.text();
@@ -574,7 +573,7 @@ async function fetchPart(part: Part, signal: AbortSignal): Promise<ArrayBuffer> 
   let last: Error = new Error("a part of the stream did not arrive");
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      const response = await fetch(signed(part.uri), {
+      const response = await fetch(part.uri, {
         signal,
         headers: part.range ? { Range: part.range } : undefined,
       });
@@ -697,11 +696,7 @@ export class OfflineLoader extends BaseLoader {
     super(config);
   }
   load(context: { url: string; responseType: string }, config: unknown, callbacks: Callbacks) {
-    if (!isOfflineUrl(context.url)) {
-      // A signed copy's parts carry its token (see `movies.ts`).
-      context.url = signed(context.url);
-      return super.load(context, config, callbacks);
-    }
+    if (!isOfflineUrl(context.url)) return super.load(context, config, callbacks);
     const stats = new LoadStats();
     stats.loading.start = performance.now();
     const [dir, ...rest] = context.url.slice(OFFLINE.length).split("/");

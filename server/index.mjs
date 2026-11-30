@@ -216,31 +216,6 @@ async function sharePage(res, url) {
 </head><body><p><a href="${escapeHtml(target)}">${escapeHtml(info.title ?? "Open in Catflix")}</a></p></body></html>`);
 }
 
-/**
- * The films and series catalogue, read for the website: it only answers its own site across
- * origins. Read-only, its catalogue paths only (never the playback session).
- */
-async function films(req, res, url) {
-  if (req.method !== "GET") return fail(res, 405, "read only");
-  const rest = url.pathname.slice("/library".length);
-  if (!config.movieApi || !/^\/(movies|series|search|genres)(\/|$)/.test(rest))
-    return fail(res, 404, "not found");
-  try {
-    const response = await fetch(`${config.movieApi}${rest}${url.search}`, {
-      headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(TIMEOUT),
-    });
-    res.writeHead(response.status, {
-      "Content-Type": response.headers.get("content-type") ?? "application/json",
-      "Cache-Control": "public, max-age=300",
-    });
-    if (response.body) Readable.fromWeb(response.body).pipe(res);
-    else res.end();
-  } catch (error) {
-    send(res, 502, `the film catalogue could not be reached: ${error.message}`);
-  }
-}
-
 async function route(req, res) {
   const url = new URL(req.url, "http://catflix");
   const at = url.pathname;
@@ -260,10 +235,6 @@ async function route(req, res) {
     return handleTrending(req, res);
   }
   if (at === "/stream") return relay(req, res, url);
-  if (at === "/library" || at.startsWith("/library/")) {
-    if (!cors(req, res)) return;
-    return films(req, res, url);
-  }
 
   const backend = ["/auth/", "/sync", "/subtitles", "/translate", "/recommend", "/guest/", "/events"].some(
     (prefix) => at.startsWith(prefix),

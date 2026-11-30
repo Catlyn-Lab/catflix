@@ -77,27 +77,6 @@ These sections have their own catalogues, read by `src/lib/sources.ts` (configur
 `VITE_ANIME_*`, `VITE_DRAMA_*`, `VITE_READER_URL`, `VITE_DIRECT_HOSTS`, `VITE_LOCKED_*`) and
 normalised to the same `Item` / `Details` / `Episode` / `Streams` shapes.
 
-### Films and series (`src/lib/movies.ts`)
-
-When `VITE_MOVIE_API` / `VITE_MOVIE_SITE` are set, films and series come from that catalogue,
-which labels each copy (`WEB-DL`, `BLU-RAY`, `4K`): cards, the details page and a "Copy" filter
-on Browse show it. Reads: `/movies`, `/series`, `/series/{slug}/season/{n}`, `/search`,
-`/genres`, `/{movies|series}/{slug}/related`. It sends no CORS to Catflix, so the app reads it
-with `native_get` and the website through the server's read-only `/library/*` forward.
-
-Playback is unlocked on the site's own origin (a check tied to that host):
-`unlock_playback({ site, api, contentType, contentId, season?, episode?, media })` opens a
-hidden window on the title's page, which runs `play-info` → waits the pre-roll → answers the
-check → `session/claim` → `session/redeem`, and returns `{ url, subtitles, title,
-durationSecs }`. The window is destroyed after each unlock; the URL must be on a
-`VITE_MOVIE_MEDIA` host. The playlist is signed (`?t=`); its own playlists and segments are not,
-so `signed()` adds the token to addresses under the same `/v/<zone>/<copy>/` path (player
-loader and downloads). Playback is app-only; the website lists the catalogue but can't play it.
-
-Check it without the UI: `CATFLIX_SELFTEST_MOVIE=<slug> [CATFLIX_SELFTEST_EPISODE=<n>]
-CATFLIX_SELFTEST_SITE=… CATFLIX_SELFTEST_API=… CATFLIX_SELFTEST_MEDIA=… target/debug/catflix`
-(debug builds) prints the outcome and quits.
-
 ### Native helpers (`src-tauri/src/lib.rs`, `src/lib/native.ts`)
 
 A webview can't set `User-Agent` or `Referer`, so the desktop shell has helpers limited to an

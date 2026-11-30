@@ -8,8 +8,7 @@
  * - The same show from two catalogues (named the same) counts once: the one watched last.
  */
 
-import { type Details, type Episode, type Item } from "./api";
-import { details, season } from "./movies";
+import { details, season, type Details, type Episode, type Item } from "./api";
 import { animeDetails, animeEpisodes, dramaDetails, dramaEpisodes } from "./sources";
 import { episodeLabel } from "./format";
 import { t } from "./i18n";
