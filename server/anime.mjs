@@ -2,12 +2,14 @@
 // The apps read the catalogue site themselves when they can; browsers and televisions cannot
 // (no CORS headers), so this server reads the same pages and endpoints for them. Answers are
 // kept briefly in memory.
+import { Readable } from "node:stream";
 import { config } from "./config.mjs";
 import { db } from "./db.mjs";
 import { fail, readJson, send } from "./http.mjs";
 
 const KEEP = 30 * 60_000;
 const KEEP_STREAM = 10 * 60_000;
+const KEEP_MEDIA_URL = 6 * 60 * 60_000;
 const META_TTL = 30 * 86_400_000;
 const META_MISSING_TTL = 3 * 86_400_000;
 const TIMEOUT = 25_000;
@@ -241,6 +243,72 @@ const listCache = new Map();
 const episodeCache = new Map();
 const detailCache = new Map();
 const streamCache = new Map();
+/** Exact HTTPS media URLs discovered from resolved anime playlists (never an open proxy). */
+const allowedMedia = new Map();
+
+function allowMediaUrl(raw) {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[?::1\]?|\[?f[cd]|\[?fe80)/i.test(host)
+    ) {
+      return null;
+    }
+    const normalized = parsed.toString();
+    allowedMedia.set(normalized, Date.now() + KEEP_MEDIA_URL);
+    if (allowedMedia.size > 20_000) {
+      const now = Date.now();
+      for (const [key, exp] of allowedMedia) {
+        if (exp <= now || allowedMedia.size > 15_000) allowedMedia.delete(key);
+        else break;
+      }
+    }
+    return normalized;
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedMedia(raw) {
+  const exp = allowedMedia.get(raw);
+  if (!exp) return false;
+  if (exp <= Date.now()) {
+    allowedMedia.delete(raw);
+    return false;
+  }
+  return true;
+}
+
+const relayPath = (raw) => `/anime/stream?url=${encodeURIComponent(raw)}`;
+
+/** Rewrite an HLS playlist so every variant, segment, key and map goes through `/anime/stream`. */
+function rewritePlaylist(text, baseUrl) {
+  const wrap = (ref) => {
+    try {
+      const abs = new URL(ref, baseUrl).toString();
+      const ok = allowMediaUrl(abs);
+      return ok ? relayPath(ok) : ref;
+    } catch {
+      return ref;
+    }
+  };
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.startsWith("#")) {
+        return line.replace(/URI="([^"]+)"/g, (_, uri) => `URI="${wrap(uri)}"`);
+      }
+      return wrap(trimmed);
+    })
+    .join("\n");
+}
 
 function remember(map, key, value, max = 500) {
   map.set(key, { at: Date.now(), value });
@@ -325,20 +393,27 @@ export async function resolveAnimeEpisode(rawId, episodeNumber) {
           const target = `${config.animeResolve}?url=${encodeURIComponent(server.url)}`;
           const resolved = await fetchBridgeJson(target);
           if (resolved?.ok && resolved.playUrl) {
+            const safePlay = allowMediaUrl(resolved.playUrl);
+            const subtitles = (resolved.subtitles ?? []).map((sub) => {
+              const safeSub = allowMediaUrl(sub.url);
+              return {
+                url: sub.url,
+                streamUrl: safeSub ? relayPath(safeSub) : undefined,
+                label: sub.label ?? "Subtitles",
+                format: sub.type,
+                lang: sub.lang,
+              };
+            });
             return remember(
               streamCache,
               key,
               {
                 ok: true,
                 playUrl: resolved.playUrl,
+                streamUrl: safePlay ? relayPath(safePlay) : undefined,
                 quality: resolved.quality && resolved.quality !== "auto" ? resolved.quality : "auto",
                 serverName: server.name || resolved.provider || "anime",
-                subtitles: (resolved.subtitles ?? []).map((sub) => ({
-                  url: sub.url,
-                  label: sub.label ?? "Subtitles",
-                  format: sub.type,
-                  lang: sub.lang,
-                })),
+                subtitles,
               },
               300,
             );
@@ -533,5 +608,61 @@ export async function handleAnimeResolve(req, res, url) {
   if (!splitAnimeId(id).numId) return fail(res, 400, "missing anime id");
   const resolved = await resolveAnimeEpisode(id, ep);
   if (!resolved) return send(res, 200, { ok: false, sources: [], subtitles: [] });
+  // Ensure cached stream URLs stay in the relay allow-list even after TTL refresh.
+  if (resolved.playUrl) allowMediaUrl(resolved.playUrl);
+  for (const sub of resolved.subtitles ?? []) if (sub.url) allowMediaUrl(sub.url);
   return send(res, 200, resolved, { "Cache-Control": "no-store" });
+}
+
+/**
+ * GET /anime/stream?url=<allowlisted-url>
+ * Relays anime HLS playlists (rewriting child URLs to this route), segments and subtitles
+ * directly from the anime CDN without passing through a third-party proxy.
+ */
+export async function handleAnimeStream(req, res, url) {
+  if (req.method !== "GET" && req.method !== "HEAD") return fail(res, 405, "read only");
+  let target;
+  try {
+    target = new URL(url.searchParams.get("url") ?? "").toString();
+  } catch {
+    return fail(res, 400, "missing url");
+  }
+  if (!isAllowedMedia(target)) return fail(res, 403, "not an active anime stream");
+  try {
+    const upstream = await fetch(target, {
+      method: req.method,
+      headers: { "user-agent": USER_AGENT, accept: "*/*" },
+      signal: AbortSignal.timeout(TIMEOUT),
+    });
+    if (!upstream.ok) return fail(res, 502, `the stream answered ${upstream.status}`);
+    const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
+    const isPlaylist =
+      /mpegurl/i.test(contentType) || /\.m3u8(?:$|\?)/i.test(target);
+    if (isPlaylist && req.method === "GET") {
+      const body = await upstream.text();
+      const rewritten = body.trimStart().startsWith("#EXTM3U")
+        ? rewritePlaylist(body, target)
+        : body;
+      res.writeHead(200, {
+        "Content-Type": "application/vnd.apple.mpegurl",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+      });
+      res.end(rewritten);
+      return;
+    }
+    const headers = {
+      "Content-Type": contentType,
+      "Cache-Control": /\.vtt(?:$|\?)/i.test(target) ? "public, max-age=3600" : "public, max-age=600",
+      "Access-Control-Allow-Origin": "*",
+    };
+    const length = upstream.headers.get("content-length");
+    if (length) headers["Content-Length"] = length;
+    res.writeHead(upstream.status, headers);
+    if (upstream.body && req.method === "GET") Readable.fromWeb(upstream.body).pipe(res);
+    else res.end();
+  } catch (error) {
+    if (!res.headersSent) fail(res, 502, `the stream could not be reached: ${error.message}`);
+    else res.destroy();
+  }
 }

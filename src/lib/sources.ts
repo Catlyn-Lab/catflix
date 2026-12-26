@@ -579,32 +579,44 @@ export async function animeEpisodes(id: string): Promise<Season & { episodes: Ep
 type BridgeSource = {
   ok: boolean;
   playUrl?: string;
+  streamUrl?: string;
   quality?: string;
   serverName?: string;
   provider?: string;
-  subtitles?: { url: string; label?: string; type?: string; format?: string; lang?: string }[];
+  subtitles?: {
+    url: string;
+    streamUrl?: string;
+    label?: string;
+    type?: string;
+    format?: string;
+    lang?: string;
+  }[];
 };
 
-const animeStreamResult = (payload: BridgeSource, serverName?: string): Streams => ({
-  success: true,
-  provider: "anime",
-  sources: [
-    {
-      url: payload.playUrl!,
-      quality: payload.quality && payload.quality !== "auto" ? payload.quality : "auto",
-      type: "hls",
-      server: serverName || payload.serverName || payload.provider || "anime",
-      // The CDN refuses direct requests from browsers, so the playlist and segments go through the proxy.
-      skipProxy: false,
-    },
-  ],
-  subtitles: (payload.subtitles ?? []).map((entry) => ({
-    url: entry.url,
-    label: entry.label ?? "Subtitles",
-    format: entry.format ?? entry.type,
-    lang: entry.lang,
-  })),
-});
+const animeStreamResult = (payload: BridgeSource, serverName?: string): Streams => {
+  const relayed = Boolean(payload.streamUrl);
+  return {
+    success: true,
+    provider: "anime",
+    sources: [
+      {
+        url: payload.streamUrl ? backendUrl(payload.streamUrl) : payload.playUrl!,
+        quality: payload.quality && payload.quality !== "auto" ? payload.quality : "auto",
+        type: "hls",
+        server: serverName || payload.serverName || payload.provider || "anime",
+        // Catflix's own `/anime/stream` relay already rewrites the playlist and adds CORS headers.
+        skipProxy: relayed,
+      },
+    ],
+    subtitles: (payload.subtitles ?? []).map((entry) => ({
+      url: entry.streamUrl ? backendUrl(entry.streamUrl) : entry.url,
+      source: entry.url,
+      label: entry.label ?? "Subtitles",
+      format: entry.format ?? entry.type,
+      lang: entry.lang,
+    })),
+  };
+};
 
 /** Resolve one episode directly in the app from the anime site's servers and the stream resolver. */
 async function animeNativeStreams(id: string, episode: number): Promise<Streams | null> {
@@ -653,28 +665,28 @@ async function animeNativeStreams(id: string, episode: number): Promise<Streams 
 }
 
 /**
- * Resolve one episode to a playable source. The app reads the anime site's episode servers and
- * resolves them through the proxy; web and TV ask Catflix's server to do the same.
+ * Resolve one episode to a playable source. Catflix's server resolves and relays the HLS stream
+ * directly (`/anime/stream`) so playback never depends on an external media proxy.
  */
 export async function animeStreams(id: string, episode: number): Promise<Streams> {
-  if (isNative() && ANIME_SITE && ANIME_RESOLVE) {
-    try {
-      const result = await animeNativeStreams(id, episode);
-      if (result) return result;
-    } catch {
-      /* fall through to Catflix's server */
-    }
-  }
   try {
     const response = await fetch(backendUrl(`/anime/resolve?${params({ id, ep: episode })}`), {
       headers: { accept: "application/json" },
     });
     if (response.ok) {
       const payload = (await response.json()) as BridgeSource;
-      if (payload.ok && payload.playUrl) return animeStreamResult(payload);
+      if (payload.ok && (payload.streamUrl || payload.playUrl)) return animeStreamResult(payload);
     }
   } catch {
-    /* fall through to the legacy bridge */
+    /* fall through to native resolution */
+  }
+  if (isNative() && ANIME_SITE && ANIME_RESOLVE) {
+    try {
+      const result = await animeNativeStreams(id, episode);
+      if (result) return result;
+    } catch {
+      /* fall through to the legacy bridge */
+    }
   }
   const { numId } = splitAnimeId(id);
   const payload = await bridged<BridgeSource>(`/resolve?${params({ id: numId || id, ep: episode, sv: 12 })}`);
