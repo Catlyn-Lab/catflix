@@ -32,7 +32,7 @@ import { handleRecommend } from "./recommend.mjs";
 import { handleTrending, startTrending } from "./trending.mjs";
 import { handleGuest } from "./guests.mjs";
 import { handleEvents } from "./analytics.mjs";
-import { handleAnimeDetail, handleAnimeList, handleAnimeResolve } from "./anime.mjs";
+import { handleAnimeDetail, handleAnimeList, handleAnimeMeta, handleAnimeResolve } from "./anime.mjs";
 import { handleDramaGenres, startDramaGenres } from "./dramaGenres.mjs";
 import { translateText } from "./translate.mjs";
 
@@ -237,6 +237,10 @@ async function route(req, res) {
   if (at === "/anime/resolve") {
     cors(req, res);
     return handleAnimeResolve(req, res, url);
+  }
+  if (at === "/anime/meta") {
+    if (!cors(req, res)) return;
+    return handleAnimeMeta(req, res);
   }
   if (at === "/trending") {
     cors(req, res);

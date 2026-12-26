@@ -173,7 +173,10 @@ export const ANIME_GENRES: { id: string; name: string }[] = [
   { id: "seinen", name: "Seinen" },
   { id: "josei", name: "Josei" },
   { id: "kids", name: "Kids" },
+  { id: "18+", name: "18+" },
 ];
+
+const ADULT_ANIME_GENRES = ["ecchi", "erotica", "hentai"];
 
 /** Split `<slug>-<id>` or a legacy numeric `<id>` into its parts. */
 function splitAnimeId(raw: string) {
@@ -201,8 +204,40 @@ const FILTERS: Record<AnimeMode, { sort: string; status?: string }> = {
   az: { sort: "title_az" },
 };
 
-/** The site's filter page, read by the app itself and taken apart into items. */
-async function animeFilter(mode: AnimeMode, page: number, genre?: string) {
+/** Fill MAL rating and release year from Catflix's server when cards lack them. */
+async function enrichAnimeMeta<T extends Item>(items: T[]): Promise<T[]> {
+  const need = items.filter((item) => !item.rating || !item.year).map((item) => item.id);
+  if (!need.length) return items;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6_000);
+    try {
+      const response = await fetch(backendUrl("/anime/meta"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ ids: need.slice(0, 60) }),
+        signal: controller.signal,
+      });
+      if (!response.ok) return items;
+      const { meta } = (await response.json()) as {
+        meta?: Record<string, { rating?: string | null; year?: string | null }>;
+      };
+      if (!meta) return items;
+      return items.map((item) => ({
+        ...item,
+        rating: item.rating ?? meta[item.id]?.rating ?? null,
+        year: item.year ?? meta[item.id]?.year ?? null,
+      }));
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return items;
+  }
+}
+
+/** One page of the site's filter form for a single genre slug (or all genres). */
+async function animeFilterSingle(mode: AnimeMode, page: number, genre?: string) {
   const filter = FILTERS[mode];
   const query = new URLSearchParams({ sort: filter.sort, page: String(page) });
   if (genre) query.set("genre", genre);
@@ -225,6 +260,7 @@ async function animeFilter(mode: AnimeMode, page: number, genre?: string) {
       image,
       poster: image,
       rating: null,
+      year: null,
     });
   }
   const last = Math.max(
@@ -236,6 +272,28 @@ async function animeFilter(mode: AnimeMode, page: number, genre?: string) {
   return { items, pages: Math.min(last, 200) };
 }
 
+/** The site's filter page, read by the app itself and taken apart into items. */
+async function animeFilter(mode: AnimeMode, page: number, genre?: string) {
+  if (genre !== "18+") return animeFilterSingle(mode, page, genre);
+  const parts = await Promise.allSettled(
+    ADULT_ANIME_GENRES.map((slug) => animeFilterSingle(mode, page, slug)),
+  );
+  const ok = parts
+    .filter((part): part is PromiseFulfilledResult<{ items: Item[]; pages: number }> => part.status === "fulfilled")
+    .map((part) => part.value);
+  const seen = new Set<string>();
+  const items: Item[] = [];
+  const ordered = page === 1 ? [...ok.slice(1), ok[0]].filter(Boolean) : ok;
+  for (const part of ordered) {
+    for (const item of part.items) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      items.push(item);
+    }
+  }
+  return { items, pages: Math.min(Math.max(page, ...ok.map((part) => part.pages)), 200) };
+}
+
 export async function animeList(mode: AnimeMode, page = 1, genre?: string) {
   // In the app the site's own filter is read, so genre and "ongoing" really filter. Elsewhere,
   // Catflix's server reads that page; only if both fail do the bridge's lists stand in (they
@@ -243,7 +301,7 @@ export async function animeList(mode: AnimeMode, page = 1, genre?: string) {
   if (isNative() && ANIME_SITE) {
     try {
       const result = await animeFilter(mode, page, genre);
-      if (result.items.length) return result;
+      if (result.items.length) return { ...result, items: await enrichAnimeMeta(result.items) };
     } catch {
       /* fall through to Catflix's server */
     }
@@ -261,16 +319,17 @@ export async function animeList(mode: AnimeMode, page = 1, genre?: string) {
     /* fall through to the bridge */
   }
   const payload = await bridged<BridgePage>(`/list?${params({ mode, page, genre })}`);
-  const items = (payload.results ?? []).map(animeItem);
+  const items = await enrichAnimeMeta((payload.results ?? []).map(animeItem));
   return { items, pages: Math.min(payload.totalPages ?? 1, 200) };
 }
 
 export async function animeSearchEntries(term: string) {
   const payload = await bridged<{ results?: BridgeItem[] }>(`/search?${params({ q: term })}`);
-  return (payload.results ?? []).map((entry) => ({
+  const items = (payload.results ?? []).map((entry) => ({
     ...animeItem(entry),
     originalTitle: entry.originalTitle ? decode(entry.originalTitle) : null,
   }));
+  return enrichAnimeMeta(items);
 }
 
 export async function animeSearch(term: string): Promise<Item[]> {

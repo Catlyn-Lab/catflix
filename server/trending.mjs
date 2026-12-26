@@ -84,17 +84,18 @@ async function matchTitle(title, type) {
 }
 
 /** The anime in Catflix's anime catalogue named so (English or Japanese title). */
-async function matchAnime(names) {
+async function matchAnime(entry) {
+  const names = entry.names ?? entry;
   if (!config.animeBridge) return null;
   const key = `match:anime:${normal(names[0])}`;
-  return cached(
+  const found = await cached(
     key,
     async () => {
       for (const name of names.filter(Boolean)) {
         const target = `${config.animeBridge}/search?q=${encodeURIComponent(name)}`;
-        const found = await catalogue(`/api/proxy?url=${encodeURIComponent(target)}`);
+        const answer = await catalogue(`/api/proxy?url=${encodeURIComponent(target)}`);
         const wanted = new Set(names.filter(Boolean).map(normal));
-        const hit = (found?.results ?? []).find((entry) => wanted.has(normal(entry.title)));
+        const hit = (answer?.results ?? []).find((item) => wanted.has(normal(item.title)));
         if (hit) {
           return [
             {
@@ -113,6 +114,12 @@ async function matchAnime(names) {
     },
     30 * DAY,
   ).then((value) => (value?.[0] && !value[0].none ? value[0] : null));
+  if (!found) return null;
+  return {
+    ...found,
+    rating: found.rating ?? entry.rating ?? null,
+    year: found.year ?? entry.year ?? null,
+  };
 }
 
 /** Match a ranked list, keeping its order, without asking the catalogue too much at once. */
@@ -253,6 +260,8 @@ async function animeRanking() {
     const payload = await response.json();
     return (payload.data ?? []).map((entry) => ({
       names: [entry.title_english, entry.title, entry.title_japanese].filter(Boolean),
+      rating: Number(entry.score) > 0 ? Number(entry.score).toFixed(2).replace(/0$/, "") : null,
+      year: entry.year ? String(entry.year) : (entry.aired?.prop?.from?.year ? String(entry.aired.prop.from.year) : null),
     }));
   });
   if (fromMal?.length) return { source: "MyAnimeList", list: fromMal };
@@ -262,7 +271,7 @@ async function animeRanking() {
       headers: { "Content-Type": "application/json", accept: "application/json" },
       body: JSON.stringify({
         query:
-          "{ Page(perPage: 25) { media(type: ANIME, sort: TRENDING_DESC, isAdult: false) { title { english romaji } } } }",
+          "{ Page(perPage: 25) { media(type: ANIME, sort: TRENDING_DESC, isAdult: false) { title { english romaji } averageScore seasonYear } } }",
       }),
       signal: AbortSignal.timeout(15_000),
     });
@@ -270,6 +279,8 @@ async function animeRanking() {
     const payload = await response.json();
     return (payload.data?.Page?.media ?? []).map((entry) => ({
       names: [entry.title?.english, entry.title?.romaji].filter(Boolean),
+      rating: entry.averageScore ? (entry.averageScore / 10).toFixed(1) : null,
+      year: entry.seasonYear ? String(entry.seasonYear) : null,
     }));
   });
   return { source: "AniList", list: fromAnilist ?? [] };
@@ -277,7 +288,7 @@ async function animeRanking() {
 
 async function animeRow() {
   const ranking = await animeRanking();
-  const items = await matchAll(ranking.list, (entry) => matchAnime(entry.names), 15);
+  const items = await matchAll(ranking.list, (entry) => matchAnime(entry), 15);
   return items.length ? [{ id: "anime", platform: ranking.source, scope: "anime", items }] : [];
 }
 

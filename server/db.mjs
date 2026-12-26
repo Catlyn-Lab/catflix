@@ -232,6 +232,15 @@ const MIGRATIONS = [
     matched_at  INTEGER NOT NULL
   );
   `,
+  // 11: MyAnimeList rating and release year cached per anime id (see anime.mjs).
+  `
+  CREATE TABLE anime_meta (
+    num_id      TEXT PRIMARY KEY,
+    rating      TEXT,
+    year        TEXT,
+    fetched_at  INTEGER NOT NULL
+  );
+  `,
 ];
 
 const current = db.prepare("PRAGMA user_version").get().user_version;

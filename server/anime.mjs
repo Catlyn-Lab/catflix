@@ -3,11 +3,15 @@
 // (no CORS headers), so this server reads the same pages and endpoints for them. Answers are
 // kept briefly in memory.
 import { config } from "./config.mjs";
-import { fail, send } from "./http.mjs";
+import { db } from "./db.mjs";
+import { fail, readJson, send } from "./http.mjs";
 
 const KEEP = 30 * 60_000;
 const KEEP_STREAM = 10 * 60_000;
+const META_TTL = 30 * 86_400_000;
+const META_MISSING_TTL = 3 * 86_400_000;
 const TIMEOUT = 25_000;
+const ADULT_GENRES = ["ecchi", "erotica", "hentai"];
 const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
@@ -50,7 +54,7 @@ export function parseFilterPage(html, page) {
       /<img\b[^>]*\bsrc="([^"]+)"[^>]*\bclass="[^"]*film-poster-img[^"]*"/i.exec(chunk)?.[1] ??
       /<img\b[^>]*\bsrc="([^"]+)"/i.exec(chunk)?.[1] ??
       null;
-    items.push({ id, title: decode(title), type: "anime", image, poster: image, rating: null });
+    items.push({ id, title: decode(title), type: "anime", image, poster: image, rating: null, year: null });
   }
   const pages = Math.max(
     page,
@@ -104,6 +108,111 @@ export function parseDetailPage(html) {
   const posterBlock = /anisc-poster[\s\S]{0,600}?<img\b[^>]*\bsrc="([^"]+)"/i.exec(html);
   const image = posterBlock?.[1] ?? null;
   return { title, overview: overview || null, image, genres, rating: score, year, duration };
+}
+
+/** Extract MAL score and release year from the site's qtip HTML fragment. */
+export function parseQtip(html) {
+  const rawScore = /fa-star[^>]*><\/i>\s*([\d.]+)/i.exec(html)?.[1] ?? "";
+  const num = Number(rawScore);
+  const rating = Number.isFinite(num) && num > 0 ? num.toFixed(2).replace(/0$/, "") : null;
+  const aired = /Aired:<\/span>\s*<span[^>]*>([\s\S]*?)<\/span>/i.exec(html)?.[1] ?? "";
+  const year = /\b((?:19|20)\d{2})\b/.exec(aired)?.[1] ?? null;
+  return { rating, year };
+}
+
+const readMeta = db.prepare("SELECT rating, year, fetched_at AS fetchedAt FROM anime_meta WHERE num_id = ?");
+const writeMeta = db.prepare(`
+  INSERT INTO anime_meta (num_id, rating, year, fetched_at) VALUES (?, ?, ?, ?)
+  ON CONFLICT(num_id) DO UPDATE SET
+    rating = COALESCE(excluded.rating, anime_meta.rating),
+    year = COALESCE(excluded.year, anime_meta.year),
+    fetched_at = excluded.fetched_at`);
+
+const normalTitle = (value) =>
+  String(value ?? "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/** Fallback MAL score and year from Jikan (MyAnimeList API) when the site has none. */
+async function jikanMeta(title) {
+  if (!title || !config.trending.jikanUrl) return null;
+  try {
+    const response = await fetch(
+      `${config.trending.jikanUrl}/anime?q=${encodeURIComponent(title)}&limit=3`,
+      { headers: { accept: "application/json" }, signal: AbortSignal.timeout(8_000) },
+    );
+    if (!response.ok) return null;
+    const payload = await response.json();
+    const wanted = normalTitle(title);
+    const hit =
+      (payload.data ?? []).find((entry) =>
+        [entry.title, entry.title_english, entry.title_japanese].some((name) => normalTitle(name) === wanted),
+      ) ?? payload.data?.[0];
+    if (!hit) return null;
+    const score = Number(hit.score);
+    const rating = Number.isFinite(score) && score > 0 ? score.toFixed(2).replace(/0$/, "") : null;
+    const rawYear = hit.year ?? hit.aired?.prop?.from?.year ?? /\b((?:19|20)\d{2})\b/.exec(hit.aired?.from ?? "")?.[1];
+    const year = rawYear ? String(rawYear) : null;
+    return { rating, year };
+  } catch {
+    return null;
+  }
+}
+
+/** Fetch and cache MAL rating and release year for one numeric anime id. */
+async function loadAnimeMeta(numId) {
+  const row = readMeta.get(numId);
+  const ttl = row?.rating && row?.year ? META_TTL : META_MISSING_TTL;
+  if (row && Date.now() - row.fetchedAt < ttl) return { rating: row.rating ?? null, year: row.year ?? null };
+  if (!config.animeSite) return { rating: row?.rating ?? null, year: row?.year ?? null };
+  try {
+    const payload = await siteJson(`/api/theme/anime/qtip?animeId=${encodeURIComponent(numId)}`);
+    const parsed = payload?.html ? parseQtip(payload.html) : { rating: null, year: null };
+    writeMeta.run(numId, parsed.rating, parsed.year, Date.now());
+    return { rating: parsed.rating ?? row?.rating ?? null, year: parsed.year ?? row?.year ?? null };
+  } catch {
+    return { rating: row?.rating ?? null, year: row?.year ?? null };
+  }
+}
+
+/** Fill MAL rating and release year on a list of anime items, fetching uncached ones in small batches. */
+export async function enrichAnimeItems(items) {
+  const missing = [];
+  const resolved = new Map();
+  for (const item of items) {
+    const numId = splitAnimeId(item.id).numId;
+    if (!numId || resolved.has(numId)) continue;
+    const row = readMeta.get(numId);
+    const ttl = row?.rating && row?.year ? META_TTL : META_MISSING_TTL;
+    if (row && Date.now() - row.fetchedAt < ttl) {
+      resolved.set(numId, { rating: row.rating ?? null, year: row.year ?? null });
+    } else {
+      resolved.set(numId, null);
+      missing.push(numId);
+    }
+  }
+  if (missing.length && config.animeSite) {
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < missing.length) {
+        const numId = missing[cursor++];
+        resolved.set(numId, await loadAnimeMeta(numId));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(8, missing.length) }, worker));
+  }
+  return items.map((item) => {
+    const numId = splitAnimeId(item.id).numId;
+    const meta = numId ? resolved.get(numId) : null;
+    return {
+      ...item,
+      rating: item.rating ?? meta?.rating ?? null,
+      year: item.year ?? meta?.year ?? null,
+    };
+  });
 }
 
 /** Decode base64 server entries from the episode-servers HTML fragment, sub first. */
@@ -268,6 +377,18 @@ export async function resolveAnimeEpisode(rawId, episodeNumber) {
   return null;
 }
 
+async function fetchFilterGenre(filter, page, genre) {
+  const query = new URLSearchParams({ sort: filter.sort, page: String(page) });
+  if (genre) query.set("genre", genre);
+  if (filter.status) query.set("status", filter.status);
+  const response = await fetch(`${config.animeSite}/filter?${query}`, {
+    headers: { "user-agent": USER_AGENT, accept: "text/html" },
+    signal: AbortSignal.timeout(TIMEOUT),
+  });
+  if (!response.ok) throw new Error(`the anime catalogue answered ${response.status}`);
+  return parseFilterPage(await response.text(), page);
+}
+
 /** GET /anime/list?mode=&page=&genre= */
 export async function handleAnimeList(req, res, url) {
   if (req.method !== "GET") return fail(res, 405, "read only");
@@ -277,28 +398,60 @@ export async function handleAnimeList(req, res, url) {
     : "trending";
   const page = Math.max(1, Math.min(200, Number(url.searchParams.get("page")) || 1));
   const rawGenre = (url.searchParams.get("genre") ?? "").trim().toLowerCase();
-  const genre = /^[a-z0-9-]{1,40}$/.test(rawGenre) ? rawGenre : "";
+  const genre = rawGenre === "18+" ? "18+" : /^[a-z0-9-]{1,40}$/.test(rawGenre) ? rawGenre : "";
   const key = `${mode}:${page}:${genre}`;
   const known = cached(listCache, key, KEEP);
   if (known) return send(res, 200, known, { "Cache-Control": "public, max-age=600" });
 
   const filter = FILTERS[mode];
-  const query = new URLSearchParams({ sort: filter.sort, page: String(page) });
-  if (genre) query.set("genre", genre);
-  if (filter.status) query.set("status", filter.status);
   try {
-    const response = await fetch(`${config.animeSite}/filter?${query}`, {
-      headers: { "user-agent": USER_AGENT, accept: "text/html" },
-      signal: AbortSignal.timeout(TIMEOUT),
-    });
-    if (!response.ok) return fail(res, 502, `the anime catalogue answered ${response.status}`);
-    const value = parseFilterPage(await response.text(), page);
-    if (!value.items.length) return fail(res, 502, "the anime catalogue sent an empty list");
+    let raw;
+    if (genre === "18+") {
+      // Combine ecchi, erotica and hentai into one 18+ listing, deduplicated by id.
+      const parts = await Promise.allSettled(
+        ADULT_GENRES.map((slug) => fetchFilterGenre(filter, page, slug)),
+      );
+      const ok = parts
+        .filter((part) => part.status === "fulfilled")
+        .map((part) => part.value);
+      const seen = new Set();
+      const merged = [];
+      // Put erotica and hentai alongside ecchi on page 1 so all three appear together.
+      const ordered = page === 1 ? [...ok.slice(1), ok[0]].filter(Boolean) : ok;
+      for (const part of ordered) {
+        for (const item of part.items) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          merged.push(item);
+        }
+      }
+      const pages = Math.max(page, ...ok.map((part) => part.pages));
+      raw = { items: merged, pages: Math.min(pages, 200) };
+    } else {
+      raw = await fetchFilterGenre(filter, page, genre);
+    }
+    if (!raw.items.length) return fail(res, 502, "the anime catalogue sent an empty list");
+    const value = { items: await enrichAnimeItems(raw.items), pages: raw.pages };
     remember(listCache, key, value);
     return send(res, 200, value, { "Cache-Control": "public, max-age=600" });
   } catch (error) {
     return fail(res, 502, `the anime catalogue could not be reached: ${error.message}`);
   }
+}
+
+/** POST /anime/meta — MAL rating and release year for a batch of anime ids. */
+export async function handleAnimeMeta(req, res) {
+  if (req.method !== "POST") return fail(res, 405, "POST only");
+  const body = await readJson(req);
+  const ids = (Array.isArray(body.ids) ? body.ids : [])
+    .slice(0, 60)
+    .filter((entry) => typeof entry === "string");
+  if (!ids.length) return send(res, 200, { meta: {} });
+  const enriched = await enrichAnimeItems(ids.map((id) => ({ id })));
+  const meta = Object.fromEntries(
+    enriched.map((entry) => [entry.id, { rating: entry.rating ?? null, year: entry.year ?? null }]),
+  );
+  return send(res, 200, { meta }, { "Cache-Control": "public, max-age=600" });
 }
 
 /** GET /anime/detail?id=<slug-id or id> */
@@ -332,10 +485,17 @@ export async function handleAnimeDetail(req, res, url) {
     if (!title) return fail(res, 404, "that anime is not listed");
     const poster = bridge?.image ?? pageMeta?.image ?? null;
     const duration = bridge?.duration ?? pageMeta?.duration ?? "";
-    const year =
+    let year =
       pageMeta?.year ??
       /\b(19|20)\d{2}\b/.exec(bridge?.aired ?? "")?.[0] ??
       (bridge?.year != null ? String(bridge.year) : null);
+    let rating = pageMeta?.rating ?? (bridge?.rating != null ? String(bridge.rating) : null);
+    if (!rating || !year) {
+      const fromMal = await jikanMeta(title);
+      rating ||= fromMal?.rating ?? null;
+      year ||= fromMal?.year ?? null;
+    }
+    if (rating || year) writeMeta.run(parsed.numId, rating, year, Date.now());
     const episodes = epData.episodes.length
       ? epData.episodes
       : (bridge?.episodes ?? []).map((entry) => ({
@@ -352,7 +512,7 @@ export async function handleAnimeDetail(req, res, url) {
       poster,
       backdrop: bridge?.coverUrl ?? poster,
       genres: pageMeta?.genres?.length ? pageMeta.genres : (bridge?.genres ?? []),
-      rating: pageMeta?.rating ?? (bridge?.rating != null ? String(bridge.rating) : null),
+      rating,
       year,
       runtime: duration ? Number(duration.replace(/[^\d]/g, "")) || null : null,
       quality: bridge?.quality ?? null,
