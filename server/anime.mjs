@@ -2,10 +2,9 @@
 // The apps read the catalogue site themselves when they can; browsers and televisions cannot
 // (no CORS headers), so this server reads the same pages and endpoints for them. Answers are
 // kept briefly in memory.
-import { Readable } from "node:stream";
 import { config } from "./config.mjs";
 import { db } from "./db.mjs";
-import { fail, readJson, send } from "./http.mjs";
+import { fail, pipeBody, readJson, send } from "./http.mjs";
 
 const KEEP = 30 * 60_000;
 const KEEP_STREAM = 10 * 60_000;
@@ -643,7 +642,7 @@ export async function handleAnimeStream(req, res, url) {
     const upstream = await fetch(target, {
       method: req.method,
       headers: { "user-agent": USER_AGENT, accept: "*/*" },
-      signal: AbortSignal.timeout(TIMEOUT),
+      signal: AbortSignal.timeout(60_000),
     });
     if (!upstream.ok) return fail(res, 502, `the stream answered ${upstream.status}`);
     const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
@@ -670,7 +669,7 @@ export async function handleAnimeStream(req, res, url) {
     const length = upstream.headers.get("content-length");
     if (length) headers["Content-Length"] = length;
     res.writeHead(upstream.status, headers);
-    if (upstream.body && req.method === "GET") Readable.fromWeb(upstream.body).pipe(res);
+    if (upstream.body && req.method === "GET") pipeBody(upstream.body, res);
     else res.end();
   } catch (error) {
     if (!res.headersSent) fail(res, 502, `the stream could not be reached: ${error.message}`);

@@ -20,11 +20,10 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
-import { Readable } from "node:stream";
 import { config, root } from "./config.mjs";
 import "./db.mjs";
 import { currentUser, handleAuth } from "./auth.mjs";
-import { cors, fail, send, subresourceHeaders } from "./http.mjs";
+import { cors, fail, pipeBody, send, subresourceHeaders } from "./http.mjs";
 import { handleSubtitles } from "./subtitles.mjs";
 import { handleExternal } from "./external.mjs";
 import { handleSync } from "./sync.mjs";
@@ -88,7 +87,7 @@ async function forward(req, res) {
         "Content-Type": response.headers.get("content-type") ?? "application/json",
         "Cache-Control": "no-store",
       });
-      if (response.body && req.method === "GET") Readable.fromWeb(response.body).pipe(res);
+      if (response.body && req.method === "GET") pipeBody(response.body, res);
       else res.end();
       return;
     } catch (error) {
@@ -137,7 +136,7 @@ async function dramaPoster(req, res, url) {
       "Cache-Control": "public, max-age=86400",
       "Access-Control-Allow-Origin": "*",
     });
-    if (upstream.body && req.method === "GET") Readable.fromWeb(upstream.body).pipe(res);
+    if (upstream.body && req.method === "GET") pipeBody(upstream.body, res);
     else res.end();
   } catch {
     if (!res.headersSent) fail(res, 502, "the image host did not answer");

@@ -1,4 +1,5 @@
 // Small request/response helpers shared by the routes.
+import { Readable } from "node:stream";
 import { config } from "./config.mjs";
 
 const MAX_BODY = 1024 * 1024;
@@ -33,6 +34,18 @@ export function send(res, status, body, headers = {}) {
 }
 
 export const fail = (res, status, message) => send(res, status, { error: message });
+
+/** Safely pipe a Web ReadableStream to an HTTP response without crashing on mid-stream aborts. */
+export function pipeBody(body, res) {
+  const stream = Readable.fromWeb(body);
+  stream.on("error", () => {
+    if (!res.destroyed) res.destroy();
+  });
+  res.on("close", () => {
+    if (!stream.destroyed) stream.destroy();
+  });
+  stream.pipe(res);
+}
 
 export function readJson(req) {
   return new Promise((resolve, reject) => {
