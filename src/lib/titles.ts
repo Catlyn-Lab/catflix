@@ -7,6 +7,7 @@
 import type { Details } from "./api";
 import { account, call } from "./account";
 import { lookup } from "./continue";
+import { flushSync } from "./sync";
 import {
   clearProgress,
   listEntries,
@@ -91,9 +92,11 @@ export async function forgetTitle(kind: TitleKind, id: string) {
   }
   putItem("titles", keyOf(kind, id), null);
   if (account()) {
-    await call(`/sync/history?key=${encodeURIComponent(keyOf(kind, id))}`, { method: "DELETE" }).catch(
-      () => null,
-    );
+    const response = await call(`/sync/history?key=${encodeURIComponent(keyOf(kind, id))}`, {
+      method: "DELETE",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    await flushSync();
   }
 }
 
@@ -101,5 +104,15 @@ export async function forgetTitle(kind: TitleKind, id: string) {
 export async function forgetAll() {
   for (const record of records()) clearProgress(record.type, record.id);
   for (const { key } of listEntries<TitleInfo>("titles")) putItem("titles", key, null);
-  if (account()) await call("/sync/history", { method: "DELETE" }).catch(() => null);
+  try {
+    localStorage.removeItem("catflix:verified");
+    localStorage.removeItem("catflix:episodes");
+  } catch {
+    /* ignore */
+  }
+  if (account()) {
+    const response = await call("/sync/history", { method: "DELETE" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    await flushSync();
+  }
 }

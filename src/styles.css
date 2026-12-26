@@ -2907,10 +2907,10 @@ html[data-device="tv"] .segmented button:focus-visible {
   right: 0.45rem;
   width: 2rem;
   height: 2rem;
-  background: rgba(9, 8, 15, 0.78);
+  background: rgba(9, 8, 15, 0.82);
   border: 1px solid var(--ink-line);
-  opacity: 0;
-  transition: opacity 0.15s ease;
+  opacity: 0.82;
+  transition: opacity 0.15s ease, background 0.15s ease;
 }
 .card-remove svg {
   width: 1rem;
@@ -2921,15 +2921,14 @@ html[data-device="tv"] .segmented button:focus-visible {
 .card-remove:focus-visible {
   opacity: 1;
 }
-@media (hover: none) {
-  .card-remove {
-    opacity: 1;
-  }
+.card-remove:hover {
+  background: rgba(180, 35, 50, 0.9);
 }
 
-.history-actions {
-  margin-top: 2rem;
-  justify-content: center;
+.history-confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
 }
 
 /* ---------- featured carousel ---------- */

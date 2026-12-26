@@ -333,14 +333,39 @@ export async function animeSearchEntries(term: string) {
       if (Array.isArray(payload.items)) return payload.items;
     }
   } catch {
-    /* fall through to bridge */
+    /* fall through to native site search */
   }
-  const payload = await bridged<{ results?: BridgeItem[] }>(`/search?${params({ q: term })}`);
-  const items = (payload.results ?? []).map((entry) => ({
-    ...animeItem(entry),
-    originalTitle: entry.originalTitle ? decode(entry.originalTitle) : null,
-  }));
-  return enrichAnimeMeta(items);
+  if (isNative() && ANIME_SITE) {
+    try {
+      const html = (await nativeGet(`${ANIME_SITE}/search?${params({ keyword: term })}`)).body;
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const items: (Item & { originalTitle?: string | null })[] = [];
+      for (const card of doc.querySelectorAll(".flw-item")) {
+        const link = card.querySelector<HTMLAnchorElement>("a.dynamic-name");
+        const href = link?.getAttribute("href") ?? "";
+        const slugMatch = /\/([^/?#]+)-(\d+)(?:[?#]|$)/.exec(href);
+        const id = slugMatch ? `${slugMatch[1]}-${slugMatch[2]}` : "";
+        const title = link?.textContent?.trim();
+        if (!id || !title) continue;
+        const image = card.querySelector("img.film-poster-img, img")?.getAttribute("src") ?? null;
+        const jname = link?.getAttribute("data-jname")?.trim() ?? null;
+        items.push({
+          id,
+          title: decode(title),
+          originalTitle: jname ? decode(jname) : null,
+          type: "anime",
+          image,
+          poster: image,
+          rating: null,
+          year: null,
+        });
+      }
+      return enrichAnimeMeta(items);
+    } catch {
+      /* nothing found */
+    }
+  }
+  return [];
 }
 
 export async function animeSearch(term: string): Promise<Item[]> {
@@ -415,18 +440,26 @@ function parseDetailPage(html: string) {
   const overview = field("overview")?.querySelector(".text")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
   const title = doc.querySelector("h2.film-name")?.textContent?.trim() ?? "";
   const image = doc.querySelector(".anisc-poster img")?.getAttribute("src") ?? null;
+  const coverStyle = doc.querySelector(".anis-cover")?.getAttribute("style") ?? "";
+  const cover =
+    /url\((['"]?)([^'")]+)\1\)/i.exec(coverStyle)?.[2] ??
+    doc.querySelector('meta[property="og:image"]')?.getAttribute("content") ??
+    null;
+  const quality = doc.querySelector(".tick-quality")?.textContent?.trim() ?? null;
   return {
     title: title ? decode(title) : "",
     overview: overview ? decode(overview) : null,
     image,
+    backdrop: cover || image,
     genres,
     rating: /^\d+(\.\d+)?$/.test(score) ? score : null,
     year: /\b((?:19|20)\d{2})\b/.exec(aired)?.[1] ?? null,
     duration,
+    quality,
   };
 }
 
-/** Detail and episodes read directly by the app from the anime site and bridge. */
+/** Detail and episodes read directly by the app from the anime site. */
 async function animeNativeRecord(id: string): Promise<AnimeRecord> {
   const parsed = splitAnimeId(id);
   if (!parsed.numId) throw new Error("that anime is not listed");
@@ -441,38 +474,27 @@ async function animeNativeRecord(id: string): Promise<AnimeRecord> {
       : { slug: "", episodes: [] };
   const slug = parsed.slug || epData.slug;
   if (!slug) throw new Error("that anime is not listed");
-  const [bridge, pageMeta] = await Promise.all([
-    ANIME
-      ? bridged<BridgeDetail>(`/detail?${params({ id: parsed.numId, slug })}`).catch(() => null)
-      : Promise.resolve(null),
-    nativeGet(`${ANIME_SITE}/${encodeURIComponent(`${slug}-${parsed.numId}`)}`)
-      .then((res) => parseDetailPage(res.body))
-      .catch(() => null),
-  ]);
-  const title = decode(bridge?.title ?? pageMeta?.title ?? "").trim();
+  const pageMeta = await nativeGet(`${ANIME_SITE}/${encodeURIComponent(`${slug}-${parsed.numId}`)}`)
+    .then((res) => parseDetailPage(res.body))
+    .catch(() => null);
+  const title = decode(pageMeta?.title ?? "").trim();
   if (!title) throw new Error("that anime is not listed");
-  const poster = bridge?.image ?? pageMeta?.image ?? null;
-  const duration = bridge?.duration ?? pageMeta?.duration ?? "";
-  const year =
-    pageMeta?.year ??
-    /\b(19|20)\d{2}\b/.exec(bridge?.aired ?? "")?.[0] ??
-    (bridge?.year != null ? String(bridge.year) : null);
+  const poster = pageMeta?.image ?? null;
+  const duration = pageMeta?.duration ?? "";
   return {
     id: `${slug}-${parsed.numId}`,
     numId: parsed.numId,
     slug,
     title,
-    overview: bridge?.synopsis ? decode(bridge.synopsis) : (pageMeta?.overview ?? null),
+    overview: pageMeta?.overview ?? null,
     poster,
-    backdrop: bridge?.coverUrl ?? poster,
-    genres: pageMeta?.genres?.length ? pageMeta.genres : (bridge?.genres ?? []),
-    rating: pageMeta?.rating ?? (bridge?.rating != null ? String(bridge.rating) : null),
-    year,
+    backdrop: pageMeta?.backdrop ?? poster,
+    genres: pageMeta?.genres ?? [],
+    rating: pageMeta?.rating ?? null,
+    year: pageMeta?.year ?? null,
     runtime: duration ? Number(duration.replace(/[^\d]/g, "")) || null : null,
-    quality: bridge?.quality ?? null,
-    episodes: epData.episodes.length
-      ? epData.episodes
-      : (bridge?.episodes ?? []).map((entry) => ({ ep: entry.ep, title: `Episode ${entry.ep}` })),
+    quality: pageMeta?.quality ?? null,
+    episodes: epData.episodes,
   };
 }
 

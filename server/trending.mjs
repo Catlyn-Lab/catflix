@@ -11,6 +11,7 @@
 //
 // Lists are refreshed every TRENDING_REFRESH_HOURS and kept in the database, so a source that is
 // down only means the last list stays a little longer.
+import { parseFilterPage } from "./anime.mjs";
 import { config } from "./config.mjs";
 import { db } from "./db.mjs";
 import { fail, send } from "./http.mjs";
@@ -86,31 +87,38 @@ async function matchTitle(title, type) {
 /** The anime in Catflix's anime catalogue named so (English or Japanese title). */
 async function matchAnime(entry) {
   const names = entry.names ?? entry;
-  if (!config.animeBridge) return null;
+  if (!config.animeSite) return null;
   const key = `match:anime:${normal(names[0])}`;
   const found = await cached(
     key,
     async () => {
       for (const name of names.filter(Boolean)) {
-        const target = `${config.animeBridge}/search?q=${encodeURIComponent(name)}`;
-        const answer = await fetch(target, {
-          headers: { accept: "application/json", origin: "http://localhost:1420" },
+        const target = `${config.animeSite}/search?${new URLSearchParams({ keyword: name })}`;
+        const html = await fetch(target, {
+          headers: {
+            "user-agent":
+              "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            accept: "text/html",
+          },
           signal: AbortSignal.timeout(TIMEOUT),
         })
-          .then((response) => (response.ok ? response.json() : null))
-          .catch(() => null);
+          .then((response) => (response.ok ? response.text() : ""))
+          .catch(() => "");
+        if (!html) continue;
         const wanted = new Set(names.filter(Boolean).map(normal));
-        const hit = (answer?.results ?? []).find((item) => wanted.has(normal(item.title)));
+        const hit = parseFilterPage(html, 1).items.find(
+          (item) => wanted.has(normal(item.title)) || (item.originalTitle && wanted.has(normal(item.originalTitle))),
+        );
         if (hit) {
           return [
             {
-              id: hit.slug ? `${hit.slug}-${hit.id}` : String(hit.id),
+              id: hit.id,
               title: hit.title,
               type: "anime",
               image: hit.image ?? null,
               poster: hit.image ?? null,
-              rating: hit.rating != null ? String(hit.rating) : null,
-              year: hit.year != null ? String(hit.year) : null,
+              rating: hit.rating ?? null,
+              year: hit.year ?? null,
             },
           ];
         }

@@ -130,6 +130,7 @@ export function clearProgress(type: string, id: string) {
   const map = read<WatchMap>(WATCH_KEY, {});
   delete map[key(type, id)];
   write(WATCH_KEY, map);
+  setRevision((value) => value + 1);
   notify({ kind: "progress", key: key(type, id), record: null, updatedAt: Date.now() });
 }
 

@@ -46,6 +46,7 @@ export function parseFilterPage(html, page) {
   for (const chunk of html.split('<div class="flw-item').slice(1)) {
     const anchor = /<a\b([^>]*\bclass="[^"]*\bdynamic-name\b[^"]*"[^>]*)>([\s\S]*?)<\/a>/i.exec(chunk);
     const href = anchor ? (/\bhref="([^"]+)"/i.exec(anchor[1])?.[1] ?? "") : "";
+    const jname = anchor ? (/\bdata-jname="([^"]*)"/i.exec(anchor[1])?.[1] ?? "") : "";
     const title = anchor ? anchor[2].replace(/<[^>]+>/g, "").trim() : "";
     const slugMatch = /\/([^/?#]+)-(\d+)(?:[?#]|$)/.exec(href);
     const id = slugMatch ? `${slugMatch[1]}-${slugMatch[2]}` : "";
@@ -55,7 +56,16 @@ export function parseFilterPage(html, page) {
       /<img\b[^>]*\bsrc="([^"]+)"[^>]*\bclass="[^"]*film-poster-img[^"]*"/i.exec(chunk)?.[1] ??
       /<img\b[^>]*\bsrc="([^"]+)"/i.exec(chunk)?.[1] ??
       null;
-    items.push({ id, title: decode(title), type: "anime", image, poster: image, rating: null, year: null });
+    items.push({
+      id,
+      title: decode(title),
+      originalTitle: jname ? decode(jname) : null,
+      type: "anime",
+      image,
+      poster: image,
+      rating: null,
+      year: null,
+    });
   }
   const pages = Math.max(
     page,
@@ -108,7 +118,22 @@ export function parseDetailPage(html) {
   );
   const posterBlock = /anisc-poster[\s\S]{0,600}?<img\b[^>]*\bsrc="([^"]+)"/i.exec(html);
   const image = posterBlock?.[1] ?? null;
-  return { title, overview: overview || null, image, genres, rating: score, year, duration };
+  const coverMatch =
+    /<div\b[^>]*\bclass="[^"]*anis-cover[^"]*"[^>]*background-image:\s*url\((['"]?)([^'")]+)\1\)/i.exec(html) ??
+    /<meta\b[^>]*property="og:image"[^>]*content="([^"]+)"/i.exec(html);
+  const backdrop = coverMatch ? (coverMatch[2] ?? coverMatch[1] ?? null) : null;
+  const quality = /tick-quality[^>]*>\s*([^<\s][^<]*?)\s*</i.exec(html)?.[1] ?? null;
+  return {
+    title,
+    overview: overview || null,
+    image,
+    backdrop: backdrop || image,
+    genres,
+    rating: score,
+    year,
+    duration,
+    quality,
+  };
 }
 
 /** Extract MAL score and release year from the site's qtip HTML fragment. */
@@ -517,33 +542,33 @@ export async function handleAnimeMeta(req, res) {
   return send(res, 200, { meta }, { "Cache-Control": "public, max-age=600" });
 }
 
-/** GET /anime/search?q=<term> — search anime directly through the bridge, enriched with MAL meta. */
+/** GET /anime/search?q=<term> — search the anime site directly, enriched with MAL rating & year. */
 export async function handleAnimeSearch(req, res, url) {
   if (req.method !== "GET") return fail(res, 405, "read only");
-  if (!config.animeBridge) return fail(res, 503, "the anime catalogue is not set up");
+  if (!config.animeSite) return fail(res, 503, "the anime catalogue is not set up");
   const term = (url.searchParams.get("q") ?? "").trim().slice(0, 120);
   if (!term) return send(res, 200, { items: [] });
-  const payload = await fetchBridgeJson(
-    `${config.animeBridge}/search?${new URLSearchParams({ q: term })}`,
-  );
-  if (!payload) return fail(res, 502, "the anime catalogue could not be reached");
-  const raw = (payload.results ?? []).map((entry) => ({
-    id: entry.slug ? `${entry.slug}-${entry.id}` : String(entry.id),
-    title: decode(entry.title),
-    originalTitle: entry.originalTitle ? decode(entry.originalTitle) : null,
-    type: "anime",
-    image: entry.image ?? null,
-    poster: entry.image ?? null,
-    rating: entry.rating != null ? String(entry.rating) : null,
-    year: entry.year != null ? String(entry.year) : null,
-  }));
-  const items = await enrichAnimeItems(raw);
-  return send(res, 200, { items }, { "Cache-Control": "public, max-age=300" });
+  try {
+    const response = await fetch(
+      `${config.animeSite}/search?${new URLSearchParams({ keyword: term })}`,
+      {
+        headers: { "user-agent": USER_AGENT, accept: "text/html" },
+        signal: AbortSignal.timeout(TIMEOUT),
+      },
+    );
+    if (!response.ok) return fail(res, 502, `the anime catalogue answered ${response.status}`);
+    const parsed = parseFilterPage(await response.text(), 1);
+    const items = await enrichAnimeItems(parsed.items);
+    return send(res, 200, { items }, { "Cache-Control": "public, max-age=300" });
+  } catch (error) {
+    return fail(res, 502, `the anime catalogue could not be reached: ${error.message}`);
+  }
 }
 
 /** GET /anime/detail?id=<slug-id or id> */
 export async function handleAnimeDetail(req, res, url) {
   if (req.method !== "GET") return fail(res, 405, "read only");
+  if (!config.animeSite) return fail(res, 503, "the anime catalogue is not set up");
   const parsed = splitAnimeId(url.searchParams.get("id"));
   if (!parsed.numId) return fail(res, 400, "missing anime id");
   const known = cached(detailCache, parsed.numId, KEEP);
@@ -552,58 +577,40 @@ export async function handleAnimeDetail(req, res, url) {
   try {
     const epData = await fetchAnimeEpisodes(parsed.numId).catch(() => ({ slug: "", episodes: [] }));
     const slug = parsed.slug || epData.slug;
-    const [bridge, pageMeta] = await Promise.all([
-      config.animeBridge && slug
-        ? fetchBridgeJson(
-            `${config.animeBridge}/detail?${new URLSearchParams({ id: parsed.numId, slug })}`,
-          )
-        : null,
-      config.animeSite && slug
-        ? fetch(`${config.animeSite}/${encodeURIComponent(`${slug}-${parsed.numId}`)}`, {
-            headers: { "user-agent": USER_AGENT, accept: "text/html" },
-            signal: AbortSignal.timeout(TIMEOUT),
-          })
-            .then((response) => (response.ok ? response.text() : ""))
-            .then((html) => (html ? parseDetailPage(html) : null))
-            .catch(() => null)
-        : null,
-    ]);
-    const title = decode(bridge?.title ?? pageMeta?.title ?? "").trim();
+    if (!slug) return fail(res, 404, "that anime is not listed");
+    const pageMeta = await fetch(`${config.animeSite}/${encodeURIComponent(`${slug}-${parsed.numId}`)}`, {
+      headers: { "user-agent": USER_AGENT, accept: "text/html" },
+      signal: AbortSignal.timeout(TIMEOUT),
+    })
+      .then((response) => (response.ok ? response.text() : ""))
+      .then((html) => (html ? parseDetailPage(html) : null))
+      .catch(() => null);
+    const title = decode(pageMeta?.title ?? "").trim();
     if (!title) return fail(res, 404, "that anime is not listed");
-    const poster = bridge?.image ?? pageMeta?.image ?? null;
-    const duration = bridge?.duration ?? pageMeta?.duration ?? "";
-    let year =
-      pageMeta?.year ??
-      /\b(19|20)\d{2}\b/.exec(bridge?.aired ?? "")?.[0] ??
-      (bridge?.year != null ? String(bridge.year) : null);
-    let rating = pageMeta?.rating ?? (bridge?.rating != null ? String(bridge.rating) : null);
+    const poster = pageMeta?.image ?? null;
+    const duration = pageMeta?.duration ?? "";
+    let year = pageMeta?.year ?? null;
+    let rating = pageMeta?.rating ?? null;
     if (!rating || !year) {
       const fromMal = await jikanMeta(title);
       rating ||= fromMal?.rating ?? null;
       year ||= fromMal?.year ?? null;
     }
     if (rating || year) writeMeta.run(parsed.numId, rating, year, Date.now());
-    const episodes = epData.episodes.length
-      ? epData.episodes
-      : (bridge?.episodes ?? []).map((entry) => ({
-          ep: entry.ep,
-          id: String(entry.ep),
-          title: `Episode ${entry.ep}`,
-        }));
     const value = {
-      id: slug ? `${slug}-${parsed.numId}` : parsed.numId,
+      id: `${slug}-${parsed.numId}`,
       numId: parsed.numId,
       slug,
       title,
-      overview: bridge?.synopsis ? decode(bridge.synopsis) : (pageMeta?.overview ?? null),
+      overview: pageMeta?.overview ?? null,
       poster,
-      backdrop: bridge?.coverUrl ?? poster,
-      genres: pageMeta?.genres?.length ? pageMeta.genres : (bridge?.genres ?? []),
+      backdrop: pageMeta?.backdrop ?? poster,
+      genres: pageMeta?.genres ?? [],
       rating,
       year,
       runtime: duration ? Number(duration.replace(/[^\d]/g, "")) || null : null,
-      quality: bridge?.quality ?? null,
-      episodes,
+      quality: pageMeta?.quality ?? null,
+      episodes: epData.episodes,
     };
     remember(detailCache, parsed.numId, value);
     return send(res, 200, value, { "Cache-Control": "public, max-age=600" });

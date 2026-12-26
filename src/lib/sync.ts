@@ -88,6 +88,9 @@ const schedule = () => {
   timer = window.setTimeout(() => void flush(), 4000);
 };
 
+/** Send any pending local changes immediately (used after deleting history). */
+export const flushSync = () => flush(false);
+
 /** Fetch what other devices changed since the last time. */
 async function pull() {
   const user = account();

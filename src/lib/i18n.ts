@@ -318,10 +318,12 @@ const en = {
   "history.emptyHint": "Films and series you watch show up here.",
   "history.guestHint": "Sign in to keep your history on all your devices.",
   "history.clear": "Clear history",
+  "history.confirmClear": "Confirm clear",
   "history.removeTitle": "Remove {title} from history",
   "history.removed": "Removed from history",
   "history.clearConfirm": "Clear your whole watch history? Continue watching and recommendations start over.",
   "history.cleared": "Watch history cleared",
+  "history.deleteError": "Could not delete history",
 
   "player.subtitlesUnavailable": "Subtitles for this title are not available here",
   "player.subtitlesEarlier": "Subtitles earlier (−0.5 s)",
@@ -666,11 +668,13 @@ const id: Record<Phrase, string> = {
   "history.emptyHint": "Film dan serial yang Anda tonton akan muncul di sini.",
   "history.guestHint": "Masuk agar riwayat Anda tersimpan di semua perangkat.",
   "history.clear": "Hapus riwayat",
+  "history.confirmClear": "Ya, hapus semua",
   "history.removeTitle": "Hapus {title} dari riwayat",
   "history.removed": "Dihapus dari riwayat",
   "history.clearConfirm":
     "Hapus seluruh riwayat tontonan? Lanjutkan menonton dan rekomendasi akan dimulai dari awal.",
   "history.cleared": "Riwayat tontonan dihapus",
+  "history.deleteError": "Tidak dapat menghapus riwayat",
 
   "player.subtitlesUnavailable": "Subtitle untuk judul ini tidak tersedia di sini",
   "player.subtitlesEarlier": "Subtitle lebih awal (−0,5 dtk)",

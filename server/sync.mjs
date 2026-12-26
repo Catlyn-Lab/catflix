@@ -176,17 +176,60 @@ export async function handleSync(req, res, url, user) {
 
   if (route === "/sync/history" && req.method === "DELETE" && url.searchParams.get("key")) {
     const key = text(url.searchParams.get("key"), 200);
-    db.prepare("DELETE FROM history WHERE user_id = ? AND title_key = ?").run(user.id, key);
-    db.prepare("DELETE FROM recommendations WHERE user_id = ?").run(user.id);
+    if (!key) return fail(res, 400, "missing key");
+    const [kind, ...rest] = key.split(":");
+    const id = rest.join(":");
+    const now = Date.now();
+    const exactProgress = kind === "movie" ? `movie:${id}` : "";
+    const prefixProgress =
+      kind === "anime" || kind === "drama"
+        ? `episode:${kind}:${id}:%`
+        : kind === "tv"
+          ? `episode:${id}:%`
+          : "";
+    db.exec("BEGIN");
+    try {
+      db.prepare("DELETE FROM history WHERE user_id = ? AND title_key = ?").run(user.id, key);
+      db.prepare("DELETE FROM recommendations WHERE user_id = ?").run(user.id);
+      db.prepare(
+        "UPDATE user_items SET deleted = 1, json = NULL, updated_at = ? WHERE user_id = ? AND list = 'titles' AND key = ?",
+      ).run(now, user.id, key);
+      if (exactProgress) {
+        db.prepare(
+          "UPDATE progress SET deleted = 1, updated_at = ? WHERE user_id = ? AND key = ?",
+        ).run(now, user.id, exactProgress);
+      }
+      if (prefixProgress) {
+        db.prepare(
+          "UPDATE progress SET deleted = 1, updated_at = ? WHERE user_id = ? AND key LIKE ?",
+        ).run(now, user.id, prefixProgress);
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
     return send(res, 200, { ok: true });
   }
 
   if (route === "/sync/history" && req.method === "DELETE") {
-    db.prepare("DELETE FROM history WHERE user_id = ?").run(user.id);
-    db.prepare("DELETE FROM recommendations WHERE user_id = ?").run(user.id);
-    db.prepare(
-      "UPDATE user_items SET deleted = 1, json = NULL, updated_at = ? WHERE user_id = ? AND list = 'titles'",
-    ).run(Date.now(), user.id);
+    const now = Date.now();
+    db.exec("BEGIN");
+    try {
+      db.prepare("DELETE FROM history WHERE user_id = ?").run(user.id);
+      db.prepare("DELETE FROM recommendations WHERE user_id = ?").run(user.id);
+      db.prepare("UPDATE progress SET deleted = 1, updated_at = ? WHERE user_id = ? AND deleted = 0").run(
+        now,
+        user.id,
+      );
+      db.prepare(
+        "UPDATE user_items SET deleted = 1, json = NULL, updated_at = ? WHERE user_id = ? AND list = 'titles' AND deleted = 0",
+      ).run(now, user.id);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
     return send(res, 200, { ok: true });
   }
 

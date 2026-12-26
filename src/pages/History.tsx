@@ -28,7 +28,7 @@ const localRows = (): Row[] =>
 
 export default function History() {
   // Keyed by an object so guests (no id) still get their local history.
-  const [rows] = createResource(
+  const [rows, rowsCtl] = createResource(
     () => ({ user: account()?.id }),
     async ({ user: signedIn }) => {
       if (!signedIn) return localRows();
@@ -37,27 +37,71 @@ export default function History() {
     },
   );
   const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
+  const [confirmClear, setConfirmClear] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
   const items = () =>
     (rows() ?? [])
       .map(toItem)
       .filter((item): item is Item => item !== null && !hidden().has(`${item.type}:${item.id}`));
 
   const remove = async (item: Item) => {
-    setHidden((known) => new Set([...known, `${item.type}:${item.id}`]));
-    await forgetTitle(item.type, item.id);
-    notify(t("history.removed"));
+    const key = `${item.type}:${item.id}`;
+    setHidden((known) => new Set([...known, key]));
+    try {
+      await forgetTitle(item.type, item.id);
+      notify(t("history.removed"));
+      void rowsCtl.refetch();
+    } catch {
+      setHidden((known) => {
+        const next = new Set(known);
+        next.delete(key);
+        return next;
+      });
+      notify(t("history.deleteError"));
+    }
   };
+
   const clearAll = async () => {
-    if (!confirm(t("history.clearConfirm"))) return;
-    setHidden(new Set(items().map((item) => `${item.type}:${item.id}`)));
-    await forgetAll();
-    notify(t("history.cleared"));
+    if (busy()) return;
+    setBusy(true);
+    const snapshot = items().map((item) => `${item.type}:${item.id}`);
+    setHidden(new Set(snapshot));
+    setConfirmClear(false);
+    try {
+      await forgetAll();
+      notify(t("history.cleared"));
+      void rowsCtl.refetch();
+    } catch {
+      setHidden(new Set<string>());
+      notify(t("history.deleteError"));
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <div class="wrap">
       <header class="page-head">
         <h1>{t("history.title")}</h1>
+        <Show when={!rows.loading && items().length}>
+          <div class="history-confirm">
+            <Show
+              when={confirmClear()}
+              fallback={
+                <button class="btn btn-ghost" disabled={busy()} onClick={() => setConfirmClear(true)}>
+                  {t("history.clear")}
+                </button>
+              }
+            >
+              <button class="btn btn-primary" disabled={busy()} onClick={() => void clearAll()}>
+                {t("history.confirmClear")}
+              </button>
+              <button class="btn btn-ghost" disabled={busy()} onClick={() => setConfirmClear(false)}>
+                {t("account.cancel")}
+              </button>
+            </Show>
+          </div>
+        </Show>
       </header>
       <Show when={!account() && canSignIn()}>
         <p class="result-count">
@@ -87,11 +131,6 @@ export default function History() {
                 </div>
               )}
             </For>
-          </div>
-          <div class="row-actions history-actions">
-            <button class="btn btn-ghost" onClick={() => void clearAll()}>
-              {t("history.clear")}
-            </button>
           </div>
         </Show>
       </Show>
