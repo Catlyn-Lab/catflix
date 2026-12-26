@@ -5,6 +5,7 @@
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
 import net from "node:net";
+import { resolveAnimeEpisode } from "./anime.mjs";
 import { aiReady, config } from "./config.mjs";
 import { db } from "./db.mjs";
 import { TONES, languageName, translateWithAi } from "./ai.mjs";
@@ -124,26 +125,16 @@ async function animeSubtitles(id, episode) {
   const key = `anime:${id}:${episode ?? 1}`;
   const known = listed.get(key);
   if (known && Date.now() - known.at < 3_600_000) return known.urls;
-  if (!config.animeBridge) return new Set();
-  const target = `${config.animeBridge}/resolve?${new URLSearchParams({ id, ep: String(episode ?? 1), sv: "12" })}`;
-  // Directly, or through the catalogue's proxy when the bridge refuses this server.
-  for (const url of [
-    target,
-    ...config.catalogueHosts.map((host) => `${host}/api/proxy?url=${encodeURIComponent(target)}`),
-  ]) {
-    try {
-      const response = await fetch(url, {
-        headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (!response.ok) continue;
-      const payload = await response.json();
-      const urls = new Set((payload.subtitles ?? []).flatMap((entry) => addresses(entry.url ?? "")));
+  try {
+    const resolved = await resolveAnimeEpisode(id, episode ?? 1);
+    if (resolved?.subtitles?.length) {
+      const urls = new Set(resolved.subtitles.flatMap((entry) => addresses(entry.url ?? "")));
       listed.set(key, { at: Date.now(), urls });
+      if (listed.size > 500) listed.delete(listed.keys().next().value);
       return urls;
-    } catch {
-      /* the next way */
     }
+  } catch {
+    /* nothing found */
   }
   return new Set();
 }
@@ -173,6 +164,8 @@ export async function trustedSource(sourceUrl, title) {
       ...config.lockedHosts,
       ...config.catalogueHosts.map(hostOf),
       hostOf(config.animeBridge),
+      hostOf(config.animeSite),
+      hostOf(config.animeResolve),
       hostOf(config.dramaSite),
     ].filter(Boolean);
     if (candidates.some((value) => within(hostOf(value), domains))) return true;

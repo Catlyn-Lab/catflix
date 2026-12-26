@@ -11,7 +11,7 @@
 //   /guest/start   may this guest start this title? (three titles, then the sign-up wall)
 //   /events        first-party analytics events
 //   /drama/genres  genres worked out for the Asian drama catalogue (from TMDB)
-//   /anime/list    the anime catalogue's filtered list (genre, ongoing) for the website
+//   /anime/*       the anime catalogue's filtered lists, details and streams for web and TV
 //   /trending      "Trending on…" rows (platform rankings matched to the catalogue)
 //   /t/<kind>/<id> a shared title: its link preview, then the title in the app
 //   /subtitles/*   generated subtitles, and alternative drama subtitles (/subtitles/external)
@@ -32,7 +32,7 @@ import { handleRecommend } from "./recommend.mjs";
 import { handleTrending, startTrending } from "./trending.mjs";
 import { handleGuest } from "./guests.mjs";
 import { handleEvents } from "./analytics.mjs";
-import { handleAnimeList } from "./anime.mjs";
+import { handleAnimeDetail, handleAnimeList, handleAnimeResolve } from "./anime.mjs";
 import { handleDramaGenres, startDramaGenres } from "./dramaGenres.mjs";
 import { translateText } from "./translate.mjs";
 
@@ -186,7 +186,7 @@ async function sharePage(res, url) {
   const [, , kind, rawId] = url.pathname.split("/");
   const id = decodeURIComponent(rawId ?? "");
   const kinds = { movie: "movie", tv: "series", anime: "anime", drama: "drama" };
-  if (!kinds[kind] || !id || id.length > 120) return fail(res, 404, "not found");
+  if (!kinds[kind] || !id || id.length > 200) return fail(res, 404, "not found");
   const info = (await previewOf(kind, id)) ?? {};
   const title = info.title ? `${info.title} — Catflix` : "Catflix";
   const description =
@@ -229,6 +229,14 @@ async function route(req, res) {
   if (at === "/anime/list") {
     cors(req, res);
     return handleAnimeList(req, res, url);
+  }
+  if (at === "/anime/detail") {
+    cors(req, res);
+    return handleAnimeDetail(req, res, url);
+  }
+  if (at === "/anime/resolve") {
+    cors(req, res);
+    return handleAnimeResolve(req, res, url);
   }
   if (at === "/trending") {
     cors(req, res);

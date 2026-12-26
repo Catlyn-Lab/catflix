@@ -13,7 +13,7 @@ const MODES: { id: AnimeMode; label: "anime.popular" | "anime.ongoing" | "anime.
 ];
 
 export default function Anime() {
-  const [genre, setGenre] = createSignal<number | null>(null);
+  const [genre, setGenre] = createSignal<string | null>(null);
   const [mode, setMode] = createSignal<AnimeMode>("trending");
   const [page, setPage] = createSignal(1);
 
@@ -30,7 +30,7 @@ export default function Anime() {
         : animeList(query.mode, query.page, query.genre ?? undefined),
   );
 
-  const pick = (patch: { genre?: number | null; mode?: AnimeMode }) => {
+  const pick = (patch: { genre?: string | null; mode?: AnimeMode }) => {
     setTrending(false);
     if (patch.genre !== undefined) setGenre(patch.genre);
     if (patch.mode !== undefined) setMode(patch.mode);

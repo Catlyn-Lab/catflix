@@ -5,6 +5,7 @@ interface ImportMetaEnv {
   readonly VITE_CATALOGUE_HOSTS?: string;
   readonly VITE_ANIME_BRIDGE?: string;
   readonly VITE_ANIME_SITE?: string;
+  readonly VITE_ANIME_RESOLVE?: string;
   readonly VITE_DRAMA_SITE?: string;
   readonly VITE_DRAMA_PLAYLISTS?: string;
   readonly VITE_READER_URL?: string;

@@ -98,7 +98,7 @@ async function matchAnime(names) {
         if (hit) {
           return [
             {
-              id: String(hit.id),
+              id: hit.slug ? `${hit.slug}-${hit.id}` : String(hit.id),
               title: hit.title,
               type: "anime",
               image: hit.image ?? null,

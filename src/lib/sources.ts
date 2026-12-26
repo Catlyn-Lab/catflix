@@ -24,9 +24,10 @@ import { isNative, nativeGet, relayedUrl, type NativeKind } from "./native";
 
 const HOSTS = config.catalogueHosts;
 
-/** Anime: the catalogue's JSON bridge (search, detail, playback) and the site (filter page). */
+/** Anime: the catalogue's JSON bridge (list, search, detail), the site (filter, episodes) and resolver. */
 const ANIME = config.animeBridge;
 const ANIME_SITE = config.animeSite;
+const ANIME_RESOLVE = config.animeResolve;
 /** Asian drama: the catalogue site and the referer its video hosts expect. */
 const DRAMA = config.dramaSite;
 const DRAMA_REFERER = config.lockedReferer || `${config.dramaSite}/`;
@@ -138,41 +139,51 @@ type BridgeItem = {
 
 type BridgePage = { ok: boolean; totalPages?: number; results?: BridgeItem[] };
 
-/** The anime site's own genre ids (its filter form), the common ones first. */
-export const ANIME_GENRES: { id: number; name: string }[] = [
-  { id: 1, name: "Action" },
-  { id: 10, name: "Adventure" },
-  { id: 4, name: "Comedy" },
-  { id: 30, name: "Drama" },
-  { id: 5, name: "Fantasy" },
-  { id: 23, name: "Romance" },
-  { id: 8, name: "Slice of Life" },
-  { id: 44, name: "Sci-Fi" },
-  { id: 12, name: "Isekai" },
-  { id: 13, name: "Reincarnation" },
-  { id: 19, name: "Supernatural" },
-  { id: 272, name: "Mystery" },
-  { id: 138, name: "Suspense" },
-  { id: 139, name: "Psychological" },
-  { id: 188, name: "Horror" },
-  { id: 106, name: "School" },
-  { id: 96, name: "Sports" },
-  { id: 45, name: "Mecha" },
-  { id: 55, name: "Military" },
-  { id: 180, name: "Historical" },
-  { id: 209, name: "Martial Arts" },
-  { id: 6, name: "Super Power" },
-  { id: 317, name: "Music" },
-  { id: 241, name: "Mahou Shoujo" },
-  { id: 7, name: "Shounen" },
-  { id: 25, name: "Shoujo" },
-  { id: 17, name: "Seinen" },
-  { id: 298, name: "Josei" },
-  { id: 93, name: "Kids" },
+/** The anime site's own genre slugs (its filter form), the common ones first. */
+export const ANIME_GENRES: { id: string; name: string }[] = [
+  { id: "action", name: "Action" },
+  { id: "adventure", name: "Adventure" },
+  { id: "comedy", name: "Comedy" },
+  { id: "drama", name: "Drama" },
+  { id: "fantasy", name: "Fantasy" },
+  { id: "romance", name: "Romance" },
+  { id: "slice-of-life", name: "Slice of Life" },
+  { id: "sci-fi", name: "Sci-Fi" },
+  { id: "isekai", name: "Isekai" },
+  { id: "supernatural", name: "Supernatural" },
+  { id: "mystery", name: "Mystery" },
+  { id: "suspense", name: "Suspense" },
+  { id: "thriller", name: "Thriller" },
+  { id: "psychological", name: "Psychological" },
+  { id: "horror", name: "Horror" },
+  { id: "school", name: "School" },
+  { id: "sports", name: "Sports" },
+  { id: "mecha", name: "Mecha" },
+  { id: "military", name: "Military" },
+  { id: "historical", name: "Historical" },
+  { id: "martial-arts", name: "Martial Arts" },
+  { id: "super-power", name: "Super Power" },
+  { id: "magic", name: "Magic" },
+  { id: "demons", name: "Demons" },
+  { id: "music", name: "Music" },
+  { id: "mahou-shoujo", name: "Mahou Shoujo" },
+  { id: "shounen", name: "Shounen" },
+  { id: "shoujo", name: "Shoujo" },
+  { id: "seinen", name: "Seinen" },
+  { id: "josei", name: "Josei" },
+  { id: "kids", name: "Kids" },
 ];
 
+/** Split `<slug>-<id>` or a legacy numeric `<id>` into its parts. */
+function splitAnimeId(raw: string) {
+  const value = raw.trim();
+  if (/^\d+$/.test(value)) return { numId: value, slug: "" };
+  const match = /^([a-z0-9][a-z0-9._-]*)-(\d+)$/i.exec(value);
+  return match ? { numId: match[2], slug: match[1] } : { numId: "", slug: "" };
+}
+
 const animeItem = (entry: BridgeItem): Item => ({
-  id: String(entry.id),
+  id: entry.slug ? `${entry.slug}-${entry.id}` : String(entry.id),
   title: decode(entry.title),
   type: "anime",
   image: entry.image ?? null,
@@ -182,36 +193,37 @@ const animeItem = (entry: BridgeItem): Item => ({
 });
 
 /** How each Catflix ordering maps onto the site's filter form. */
-const FILTERS: Record<AnimeMode, { sort: string; status?: number }> = {
-  trending: { sort: "members" },
-  updated: { sort: "members", status: 0 },
-  newest: { sort: "created_at" },
-  az: { sort: "title" },
+const FILTERS: Record<AnimeMode, { sort: string; status?: string }> = {
+  trending: { sort: "most_viewed" },
+  updated: { sort: "most_viewed", status: "releasing" },
+  newest: { sort: "added_date" },
+  az: { sort: "title_az" },
 };
 
 /** The site's filter page, read by the app itself and taken apart into items. */
-async function animeFilter(mode: AnimeMode, page: number, genre?: number) {
+async function animeFilter(mode: AnimeMode, page: number, genre?: string) {
   const filter = FILTERS[mode];
-  const query = new URLSearchParams({ sort_by: filter.sort, page: String(page) });
-  if (genre) query.append("genre[]", String(genre));
-  if (filter.status !== undefined) query.append("status[]", String(filter.status));
+  const query = new URLSearchParams({ sort: filter.sort, page: String(page) });
+  if (genre) query.set("genre", genre);
+  if (filter.status) query.set("status", filter.status);
   const html = (await nativeGet(`${ANIME_SITE}/filter?${query}`)).body;
   const doc = new DOMParser().parseFromString(html, "text/html");
   const items: Item[] = [];
-  for (const card of doc.querySelectorAll("#list-items .item")) {
-    const link = card.querySelector<HTMLAnchorElement>("a.name");
-    const id = /-(\d+)$/.exec(link?.getAttribute("href") ?? "")?.[1];
+  for (const card of doc.querySelectorAll(".flw-item")) {
+    const link = card.querySelector<HTMLAnchorElement>("a.dynamic-name");
+    const href = link?.getAttribute("href") ?? "";
+    const slugMatch = /\/([^/?#]+)-(\d+)(?:[?#]|$)/.exec(href);
+    const id = slugMatch ? `${slugMatch[1]}-${slugMatch[2]}` : "";
     const title = link?.textContent?.trim();
     if (!id || !title) continue;
-    const image = card.querySelector("img")?.getAttribute("src") ?? null;
-    const score = card.querySelector(".m-item.rated span")?.textContent?.trim() ?? "";
+    const image = card.querySelector("img.film-poster-img, img")?.getAttribute("src") ?? null;
     items.push({
       id,
       title: decode(title),
       type: "anime",
       image,
       poster: image,
-      rating: /^\d+(\.\d+)?$/.test(score) ? score : null,
+      rating: null,
     });
   }
   const last = Math.max(
@@ -223,16 +235,16 @@ async function animeFilter(mode: AnimeMode, page: number, genre?: number) {
   return { items, pages: Math.min(last, 200) };
 }
 
-export async function animeList(mode: AnimeMode, page = 1, genre?: number) {
+export async function animeList(mode: AnimeMode, page = 1, genre?: string) {
   // In the app the site's own filter is read, so genre and "ongoing" really filter. Elsewhere,
   // Catflix's server reads that page; only if both fail do the bridge's lists stand in (they
   // ignore the genre).
-  if (isNative()) {
+  if (isNative() && ANIME_SITE) {
     try {
       const result = await animeFilter(mode, page, genre);
       if (result.items.length) return result;
     } catch {
-      /* fall through to the bridge */
+      /* fall through to Catflix's server */
     }
   }
   // The website and televisions: Catflix's server reads the same filtered list for them.
@@ -271,13 +283,167 @@ type BridgeDetail = BridgeItem & {
   episodes?: { ep: number; sub?: boolean; dub?: boolean }[];
 };
 
-/** Detail and episodes come from the same answer: ask the bridge once per title. */
-const animeRecords = new Map<string, Promise<BridgeDetail>>();
+type AnimeRecord = {
+  id: string;
+  numId: string;
+  slug: string;
+  title: string;
+  overview?: string | null;
+  poster?: string | null;
+  backdrop?: string | null;
+  genres?: string[];
+  rating?: string | null;
+  year?: string | null;
+  runtime?: number | null;
+  quality?: string | null;
+  episodes?: { ep: number; id?: string; title?: string }[];
+};
+
+/** Parse the site's episode-list HTML fragment into episodes and the title's own slug. */
+function parseEpisodeList(html: string) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  let slug = "";
+  const episodes: { ep: number; id: string; title: string }[] = [];
+  for (const link of doc.querySelectorAll<HTMLAnchorElement>("a.ep-item")) {
+    const ep = Number(link.getAttribute("data-number") ?? 0);
+    const id = link.getAttribute("data-id") ?? "";
+    const title = link.getAttribute("title")?.trim() || `Episode ${ep}`;
+    if (!slug) {
+      slug = /\/watch\/([^/?#]+)-\d+(?:[?#]|$)/.exec(link.getAttribute("href") ?? "")?.[1] ?? "";
+    }
+    if (ep > 0 && id) episodes.push({ ep, id, title: decode(title) });
+  }
+  episodes.sort((a, b) => a.ep - b.ep);
+  return { slug, episodes };
+}
+
+/** Parse extra metadata (genres, score, year, overview) from the title's own page. */
+function parseDetailPage(html: string) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const info = doc.querySelector(".anisc-info");
+  const field = (label: string) => {
+    for (const item of info?.querySelectorAll(".item") ?? []) {
+      const head = item.querySelector(".item-head")?.textContent?.trim().toLowerCase() ?? "";
+      if (head.startsWith(label)) return item;
+    }
+    return null;
+  };
+  const genres = [...(field("genres")?.querySelectorAll("a") ?? [])]
+    .map((entry) => entry.textContent?.trim() ?? "")
+    .filter(Boolean);
+  const score = field("mal score")?.querySelector(".name")?.textContent?.trim() ?? "";
+  const aired = field("aired")?.querySelector(".name")?.textContent?.trim() ?? "";
+  const duration = field("duration")?.querySelector(".name")?.textContent?.trim() ?? "";
+  const overview = field("overview")?.querySelector(".text")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+  const title = doc.querySelector("h2.film-name")?.textContent?.trim() ?? "";
+  const image = doc.querySelector(".anisc-poster img")?.getAttribute("src") ?? null;
+  return {
+    title: title ? decode(title) : "",
+    overview: overview ? decode(overview) : null,
+    image,
+    genres,
+    rating: /^\d+(\.\d+)?$/.test(score) ? score : null,
+    year: /\b((?:19|20)\d{2})\b/.exec(aired)?.[1] ?? null,
+    duration,
+  };
+}
+
+/** Detail and episodes read directly by the app from the anime site and bridge. */
+async function animeNativeRecord(id: string): Promise<AnimeRecord> {
+  const parsed = splitAnimeId(id);
+  if (!parsed.numId) throw new Error("that anime is not listed");
+  const epRes = await nativeGet(
+    `${ANIME_SITE}/api/theme/episode/list/${encodeURIComponent(parsed.numId)}`,
+    `${ANIME_SITE}/`,
+  ).catch(() => null);
+  const epPayload = epRes ? (JSON.parse(epRes.body) as { status?: boolean; html?: string }) : null;
+  const epData =
+    epPayload?.status && epPayload.html
+      ? parseEpisodeList(epPayload.html)
+      : { slug: "", episodes: [] };
+  const slug = parsed.slug || epData.slug;
+  if (!slug) throw new Error("that anime is not listed");
+  const [bridge, pageMeta] = await Promise.all([
+    ANIME
+      ? bridged<BridgeDetail>(`/detail?${params({ id: parsed.numId, slug })}`).catch(() => null)
+      : Promise.resolve(null),
+    nativeGet(`${ANIME_SITE}/${encodeURIComponent(`${slug}-${parsed.numId}`)}`)
+      .then((res) => parseDetailPage(res.body))
+      .catch(() => null),
+  ]);
+  const title = decode(bridge?.title ?? pageMeta?.title ?? "").trim();
+  if (!title) throw new Error("that anime is not listed");
+  const poster = bridge?.image ?? pageMeta?.image ?? null;
+  const duration = bridge?.duration ?? pageMeta?.duration ?? "";
+  const year =
+    pageMeta?.year ??
+    /\b(19|20)\d{2}\b/.exec(bridge?.aired ?? "")?.[0] ??
+    (bridge?.year != null ? String(bridge.year) : null);
+  return {
+    id: `${slug}-${parsed.numId}`,
+    numId: parsed.numId,
+    slug,
+    title,
+    overview: bridge?.synopsis ? decode(bridge.synopsis) : (pageMeta?.overview ?? null),
+    poster,
+    backdrop: bridge?.coverUrl ?? poster,
+    genres: pageMeta?.genres?.length ? pageMeta.genres : (bridge?.genres ?? []),
+    rating: pageMeta?.rating ?? (bridge?.rating != null ? String(bridge.rating) : null),
+    year,
+    runtime: duration ? Number(duration.replace(/[^\d]/g, "")) || null : null,
+    quality: bridge?.quality ?? null,
+    episodes: epData.episodes.length
+      ? epData.episodes
+      : (bridge?.episodes ?? []).map((entry) => ({ ep: entry.ep, title: `Episode ${entry.ep}` })),
+  };
+}
+
+/** Detail and episodes come from the same answer: ask once per title. */
+const animeRecords = new Map<string, Promise<AnimeRecord>>();
 
 function animeRecord(id: string) {
   let pending = animeRecords.get(id);
   if (!pending) {
-    pending = bridged<BridgeDetail>(`/detail?${params({ id, slug: "-" })}`);
+    pending = (async () => {
+      if (isNative() && ANIME_SITE) {
+        try {
+          return await animeNativeRecord(id);
+        } catch {
+          /* fall through to Catflix's server */
+        }
+      }
+      try {
+        const response = await fetch(backendUrl(`/anime/detail?${params({ id })}`), {
+          headers: { accept: "application/json" },
+        });
+        if (response.ok) return (await response.json()) as AnimeRecord;
+      } catch {
+        /* fall through to the bridge */
+      }
+      const { numId, slug } = splitAnimeId(id);
+      const payload = await bridged<BridgeDetail>(
+        `/detail?${params({ id: numId || id, slug: slug || "-" })}`,
+      );
+      if (!payload?.id) throw new Error("that anime is not listed");
+      const year =
+        /\b(19|20)\d{2}\b/.exec(payload.aired ?? "")?.[0] ??
+        (payload.year != null ? String(payload.year) : null);
+      return {
+        id: payload.slug ? `${payload.slug}-${payload.id}` : String(payload.id),
+        numId: String(payload.id),
+        slug: payload.slug ?? slug,
+        title: decode(payload.title),
+        overview: payload.synopsis ? decode(payload.synopsis) : null,
+        poster: payload.image ?? null,
+        backdrop: payload.coverUrl ?? payload.image ?? null,
+        genres: payload.genres ?? [],
+        rating: payload.rating != null ? String(payload.rating) : null,
+        year,
+        runtime: payload.duration ? Number(payload.duration.replace(/[^\d]/g, "")) || null : null,
+        quality: payload.quality ?? null,
+        episodes: (payload.episodes ?? []).map((entry) => ({ ep: entry.ep, title: `Episode ${entry.ep}` })),
+      };
+    })();
     animeRecords.set(id, pending);
     pending.catch(() => animeRecords.delete(id));
   }
@@ -286,30 +452,33 @@ function animeRecord(id: string) {
 
 /** New titles come without artwork in their detail; the search listing has their poster. */
 async function animePoster(id: string, title: string) {
+  const numId = splitAnimeId(id).numId;
   const found = await animeSearch(title).catch(() => []);
-  return found.find((entry) => entry.id === id)?.image ?? found[0]?.image ?? null;
+  return (
+    found.find((entry) => entry.id === id || (numId && splitAnimeId(entry.id).numId === numId))?.image ??
+    found[0]?.image ??
+    null
+  );
 }
 
 export async function animeDetails(id: string): Promise<Details> {
   const payload = await animeRecord(id);
-  if (!payload?.id) throw new Error("that anime is not listed");
+  if (!payload?.title) throw new Error("that anime is not listed");
   const title = decode(payload.title);
-  const image = payload.image ?? (await animePoster(id, title));
-  const year =
-    /\b(19|20)\d{2}\b/.exec(payload.aired ?? "")?.[0] ?? (payload.year != null ? String(payload.year) : null);
+  const image = payload.poster ?? (await animePoster(id, title));
   return {
     success: true,
-    id: String(payload.id),
+    id: payload.id || id,
     title,
     type: "anime",
-    overview: payload.synopsis ? decode(payload.synopsis) : null,
+    overview: payload.overview ? decode(payload.overview) : null,
     poster: image,
-    backdrop: payload.coverUrl ?? image,
+    backdrop: payload.backdrop ?? image,
     genres: payload.genres ?? [],
-    rating: payload.rating != null ? String(payload.rating) : null,
-    year,
-    release_date: year,
-    runtime: payload.duration ? Number(payload.duration.replace(/[^\d]/g, "")) || null : null,
+    rating: payload.rating ?? null,
+    year: payload.year ?? null,
+    release_date: payload.year ?? null,
+    runtime: payload.runtime ?? null,
     quality: payload.quality ?? null,
   };
 }
@@ -331,7 +500,7 @@ export async function animeEpisodes(id: string): Promise<Season & { episodes: Ep
       id: entry.ep,
       episode_number: entry.ep,
       season_number: 1,
-      name: `Episode ${entry.ep}`,
+      name: entry.title || `Episode ${entry.ep}`,
       still,
     })),
   };
@@ -342,35 +511,105 @@ type BridgeSource = {
   playUrl?: string;
   quality?: string;
   serverName?: string;
-  subtitles?: { url: string; label?: string; type?: string }[];
+  provider?: string;
+  subtitles?: { url: string; label?: string; type?: string; format?: string; lang?: string }[];
 };
 
+const animeStreamResult = (payload: BridgeSource, serverName?: string): Streams => ({
+  success: true,
+  provider: "anime",
+  sources: [
+    {
+      url: payload.playUrl!,
+      quality: payload.quality && payload.quality !== "auto" ? payload.quality : "auto",
+      type: "hls",
+      server: serverName || payload.serverName || payload.provider || "anime",
+      // The CDN refuses direct requests from browsers, so the playlist and segments go through the proxy.
+      skipProxy: false,
+    },
+  ],
+  subtitles: (payload.subtitles ?? []).map((entry) => ({
+    url: entry.url,
+    label: entry.label ?? "Subtitles",
+    format: entry.format ?? entry.type,
+    lang: entry.lang,
+  })),
+});
+
+/** Resolve one episode directly in the app from the anime site's servers and the stream resolver. */
+async function animeNativeStreams(id: string, episode: number): Promise<Streams | null> {
+  if (!ANIME_SITE || !ANIME_RESOLVE) return null;
+  const record = await animeRecord(id);
+  const entry = record.episodes?.find((item) => item.ep === episode);
+  if (!entry?.id) return null;
+  const srvRes = await nativeGet(
+    `${ANIME_SITE}/api/theme/episode/servers?episodeId=${encodeURIComponent(entry.id)}`,
+    `${ANIME_SITE}/`,
+  );
+  const srvPayload = JSON.parse(srvRes.body) as { status?: boolean; html?: string };
+  if (!srvPayload?.status || !srvPayload.html) return null;
+  const doc = new DOMParser().parseFromString(srvPayload.html, "text/html");
+  const servers: { type: string; name: string; url: string }[] = [];
+  for (const item of doc.querySelectorAll<HTMLElement>(".server-item")) {
+    const hash = item.getAttribute("data-hash") ?? "";
+    if (!hash) continue;
+    try {
+      const url = atob(hash).trim();
+      if (/^https?:\/\//.test(url)) {
+        servers.push({
+          type: (item.getAttribute("data-type") ?? "sub").toLowerCase(),
+          name: item.getAttribute("data-server-name") ?? "anime",
+          url,
+        });
+      }
+    } catch {
+      /* skip invalid base64 */
+    }
+  }
+  const ordered = [
+    ...servers.filter((server) => server.type === "sub"),
+    ...servers.filter((server) => server.type !== "sub"),
+  ];
+  for (const server of ordered) {
+    try {
+      const response = await proxied(`${ANIME_RESOLVE}?${params({ url: server.url })}`);
+      const payload = (await response.json()) as BridgeSource;
+      if (payload.ok && payload.playUrl) return animeStreamResult(payload, server.name);
+    } catch {
+      /* try the next server */
+    }
+  }
+  return null;
+}
+
 /**
- * Resolve one episode to a playable source. `proxy=1` would wrap it in the bridge, which refuses
- * the app's origin, so Catflix's own proxy carries it instead.
+ * Resolve one episode to a playable source. The app reads the anime site's episode servers and
+ * resolves them through the proxy; web and TV ask Catflix's server to do the same.
  */
 export async function animeStreams(id: string, episode: number): Promise<Streams> {
-  const payload = await bridged<BridgeSource>(`/resolve?${params({ id, ep: episode, sv: 12 })}`);
+  if (isNative() && ANIME_SITE && ANIME_RESOLVE) {
+    try {
+      const result = await animeNativeStreams(id, episode);
+      if (result) return result;
+    } catch {
+      /* fall through to Catflix's server */
+    }
+  }
+  try {
+    const response = await fetch(backendUrl(`/anime/resolve?${params({ id, ep: episode })}`), {
+      headers: { accept: "application/json" },
+    });
+    if (response.ok) {
+      const payload = (await response.json()) as BridgeSource;
+      if (payload.ok && payload.playUrl) return animeStreamResult(payload);
+    }
+  } catch {
+    /* fall through to the legacy bridge */
+  }
+  const { numId } = splitAnimeId(id);
+  const payload = await bridged<BridgeSource>(`/resolve?${params({ id: numId || id, ep: episode, sv: 12 })}`);
   if (!payload.ok || !payload.playUrl) return { success: true, sources: [], subtitles: [] };
-  return {
-    success: true,
-    provider: "anime",
-    sources: [
-      {
-        url: payload.playUrl,
-        quality: payload.quality && payload.quality !== "auto" ? payload.quality : "auto",
-        type: "hls",
-        server: payload.serverName ?? "anime",
-        // The CDN sends no CORS headers, so the playlist and its segments go through the proxy.
-        skipProxy: false,
-      },
-    ],
-    subtitles: (payload.subtitles ?? []).map((entry) => ({
-      url: entry.url,
-      label: entry.label ?? "Subtitles",
-      format: entry.type,
-    })),
-  };
+  return animeStreamResult(payload);
 }
 
 /* ------------------------------------------------------------------- drama */

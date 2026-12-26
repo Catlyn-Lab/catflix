@@ -25,9 +25,10 @@ export const config = {
   backend: trimSlash(env.VITE_BACKEND_URL),
   /** Catalogue and playback API hosts, tried in turn. */
   catalogueHosts: list(env.VITE_CATALOGUE_HOSTS),
-  /** Anime: the JSON bridge and the site itself. */
+  /** Anime: the JSON bridge, the site itself, and the stream resolver. */
   animeBridge: trimSlash(env.VITE_ANIME_BRIDGE),
   animeSite: trimSlash(env.VITE_ANIME_SITE),
+  animeResolve: trimSlash(env.VITE_ANIME_RESOLVE),
   /** Asian drama: the catalogue site and the feeds its player reads. */
   dramaSite: trimSlash(env.VITE_DRAMA_SITE),
   dramaPlaylists: list(env.VITE_DRAMA_PLAYLISTS),

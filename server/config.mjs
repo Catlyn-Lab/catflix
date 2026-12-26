@@ -37,6 +37,7 @@ export const config = {
   animeBridge: trimSlash(env.VITE_ANIME_BRIDGE),
   dramaSite: trimSlash(env.VITE_DRAMA_SITE),
   animeSite: trimSlash(env.VITE_ANIME_SITE),
+  animeResolve: trimSlash(env.VITE_ANIME_RESOLVE),
   /** Public reader for sources that refuse this server (the drama site at times). */
   reader: env.VITE_READER_URL ?? "",
   /** Hosts whose anime and drama subtitle files may be translated (besides the source sites). */
