@@ -34,6 +34,7 @@ export const config = {
   },
 
   catalogueHosts: list(env.VITE_CATALOGUE_HOSTS),
+  embedBase: trimSlash(env.VITE_EMBED_BASE),
   animeBridge: trimSlash(env.VITE_ANIME_BRIDGE),
   dramaSite: trimSlash(env.VITE_DRAMA_SITE),
   animeSite: trimSlash(env.VITE_ANIME_SITE),
