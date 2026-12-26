@@ -1,3 +1,4 @@
+import { useNavigate } from "@solidjs/router";
 import Hls from "hls.js";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { streams, type MediaType, type Source, type Streams, type Subtitle } from "../lib/api";
@@ -115,6 +116,7 @@ const watchKey = (props: PlayerProps) =>
     : `episode:${props.kind && props.kind !== "tv" ? `${props.kind}:` : ""}${props.id}:${props.seasonNumber}:${props.episodeNumber}`;
 
 export default function Player(props: PlayerProps) {
+  const navigate = useNavigate();
   let root!: HTMLDivElement;
   const video = takeVideo();
   video.addEventListener("contextmenu", (event) => event.preventDefault());
@@ -828,10 +830,11 @@ export default function Player(props: PlayerProps) {
 
   const goNext = () => {
     stopCountdown();
-    if (props.nextHref) window.location.hash = `#${props.nextHref}`;
+    // Replace history so advancing across episodes never stacks them behind Back.
+    if (props.nextHref) navigate(props.nextHref, { replace: true });
   };
 
-  const leave = () => history.back();
+  const leave = () => navigate("/", { replace: true });
 
   /* ---- settings panel ---- */
 

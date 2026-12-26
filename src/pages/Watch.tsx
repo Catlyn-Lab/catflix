@@ -18,12 +18,13 @@ import { t } from "../lib/i18n";
 import { Back, State } from "../components/ui";
 
 function Unavailable(props: { title: string; reason: unknown }) {
+  const navigate = useNavigate();
   return (
     <div class="wrap">
       <State error>
         <strong>{props.title}</strong>
         <span>{String((props.reason as Error)?.message ?? props.reason)}</span>
-        <button class="btn btn-ghost" onClick={() => history.back()}>
+        <button class="btn btn-ghost" onClick={() => navigate("/", { replace: true })}>
           {t("common.back")}
         </button>
       </State>
@@ -33,9 +34,14 @@ function Unavailable(props: { title: string; reason: unknown }) {
 
 /** The wait before the player appears. There is no top bar here, so it carries its own way out. */
 function Opening(props: { children: string }) {
+  const navigate = useNavigate();
   return (
     <div class="opening">
-      <button class="icon-btn" aria-label={t("common.back")} onClick={() => history.back()}>
+      <button
+        class="icon-btn"
+        aria-label={t("common.back")}
+        onClick={() => navigate("/", { replace: true })}
+      >
         <Back />
       </button>
       <State spinner>{props.children}</State>
