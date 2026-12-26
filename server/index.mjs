@@ -336,14 +336,6 @@ async function route(req, res) {
   return fail(res, 404, "not found");
 }
 
-const embedOrigin = (() => {
-  try {
-    return config.embedBase ? new URL(config.embedBase).origin : "";
-  } catch {
-    return "";
-  }
-})();
-
 /**
  * Sent with every answer. The policy lets the page run only its own scripts (and Cloudflare's
  * analytics beacon), talk to HTTPS hosts, and never be framed by another site.
@@ -364,7 +356,7 @@ const SECURITY_HEADERS = {
     "font-src 'self' data:",
     "connect-src 'self' https:",
     "worker-src 'self' blob:",
-    `frame-src ${embedOrigin || "'none'"}`,
+    "frame-src 'none'",
     "frame-ancestors 'none'",
     "object-src 'none'",
     "base-uri 'self'",

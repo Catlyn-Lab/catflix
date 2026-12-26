@@ -1,7 +1,6 @@
 import { useNavigate, useParams } from "@solidjs/router";
 import { createResource, Show } from "solid-js";
 import { details, season, type Details, type Episode } from "../lib/api";
-import { config } from "../lib/config";
 import { repairTitle, savedTitleFor } from "../lib/continue";
 import { downloadId, offlineCopy } from "../lib/downloads";
 import {
@@ -12,7 +11,6 @@ import {
   prefetchAnimeStreams,
 } from "../lib/sources";
 import { episodeLabel } from "../lib/format";
-import EmbedPlayer from "../components/EmbedPlayer";
 import Player from "../components/Player";
 import { recordTitle } from "../lib/titles";
 import { t } from "../lib/i18n";
@@ -96,34 +94,16 @@ export function WatchMovie() {
         </Show>
       }
     >
-      {(item) => {
-        const useEmbed = () =>
-          Boolean(config.embedBase && !offlineCopy(downloadId({ kind: "movie", titleId: params.id })));
-        return (
-          <Show
-            when={useEmbed()}
-            fallback={
-              <Player
-                type="movie"
-                id={params.id}
-                title={item().title}
-                poster={item().poster ?? item().backdrop}
-                backdrop={item().backdrop}
-                subtitle={item().year ?? undefined}
-              />
-            }
-          >
-            <EmbedPlayer
-              type="movie"
-              id={params.id}
-              title={item().title}
-              poster={item().poster ?? item().backdrop}
-              backdrop={item().backdrop}
-              subtitle={item().year ?? undefined}
-            />
-          </Show>
-        );
-      }}
+      {(item) => (
+        <Player
+          type="movie"
+          id={params.id}
+          title={item().title}
+          poster={item().poster ?? item().backdrop}
+          backdrop={item().backdrop}
+          subtitle={item().year ?? undefined}
+        />
+      )}
     </Show>
   );
 }
@@ -228,71 +208,38 @@ export function WatchEpisode() {
         </Show>
       }
     >
-      {(data) => {
-        const useEmbed = () =>
-          Boolean(
-            kind() === "tv" &&
-              config.embedBase &&
-              !offlineCopy(
-                downloadId({
-                  kind: "tv",
-                  titleId: params.seriesId,
+      {(data) => (
+        <Player
+          type="tv"
+          kind={kind()}
+          id={params.seriesId}
+          title={data().show.title}
+          poster={data().show.poster ?? data().show.backdrop}
+          backdrop={data().show.backdrop}
+          quality={data().show.quality}
+          subtitle={
+            kind() === "tv"
+              ? `${code(episodeNumber())} · ${(data().episode as Episode).name ?? code(episodeNumber())}`
+              : code(episodeNumber())
+          }
+          seasonNumber={seasonNumber()}
+          episodeNumber={episodeNumber()}
+          next={
+            data().next
+              ? {
                   season: seasonNumber(),
-                  episode: episodeNumber(),
-                }),
-              ),
-          );
-        const episodeSubtitle = () =>
-          kind() === "tv"
-            ? `${code(episodeNumber())} · ${(data().episode as Episode).name ?? code(episodeNumber())}`
-            : code(episodeNumber());
-        const nextInfo = () =>
-          data().next
-            ? {
-                season: seasonNumber(),
-                episode: episodeNumber() + 1,
-                label: code(episodeNumber() + 1),
-              }
-            : null;
-        const nextUrl = () =>
-          data().next
-            ? `/watch/episode/${kind()}/${params.seriesId}/${seasonNumber()}/${episodeNumber() + 1}`
-            : undefined;
-        return (
-          <Show
-            when={useEmbed()}
-            fallback={
-              <Player
-                type="tv"
-                kind={kind()}
-                id={params.seriesId}
-                title={data().show.title}
-                poster={data().show.poster ?? data().show.backdrop}
-                backdrop={data().show.backdrop}
-                quality={data().show.quality}
-                subtitle={episodeSubtitle()}
-                seasonNumber={seasonNumber()}
-                episodeNumber={episodeNumber()}
-                next={nextInfo()}
-                nextHref={nextUrl()}
-              />
-            }
-          >
-            <EmbedPlayer
-              type="tv"
-              id={params.seriesId}
-              title={data().show.title}
-              poster={data().show.poster ?? data().show.backdrop}
-              backdrop={data().show.backdrop}
-              subtitle={episodeSubtitle()}
-              seasonNumber={seasonNumber()}
-              episodeNumber={episodeNumber()}
-              next={nextInfo()}
-              nextHref={nextUrl()}
-            />
-          </Show>
-        );
-      }}
+                  episode: episodeNumber() + 1,
+                  label: code(episodeNumber() + 1),
+                }
+              : null
+          }
+          nextHref={
+            data().next
+              ? `/watch/episode/${kind()}/${params.seriesId}/${seasonNumber()}/${episodeNumber() + 1}`
+              : undefined
+          }
+        />
+      )}
     </Show>
   );
 }
