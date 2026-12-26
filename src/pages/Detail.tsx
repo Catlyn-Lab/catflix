@@ -20,6 +20,7 @@ import {
   type MediaType,
 } from "../lib/api";
 import { animeDetails, animeEpisodes, dramaDetails, dramaEpisodes } from "../lib/sources";
+import { repairTitle, savedTitleFor } from "../lib/continue";
 import { getProgress, lastEpisode } from "../lib/store";
 import { genreName, language, seasonName, t } from "../lib/i18n";
 import { Card, Check, Empty, notify, Play, Plus, Star, State, Translated } from "../components/ui";
@@ -51,7 +52,21 @@ export default function Detail(props: Props) {
   const navigate = useNavigate();
   const [found] = createResource(
     () => ({ type: props.type, id: props.id }),
-    (query) => load(query.type, query.id),
+    async (query) => {
+      try {
+        return await load(query.type, query.id);
+      } catch (error) {
+        // Old saved link whose id broke after a catalogue change: find it in the current catalogue.
+        const saved = savedTitleFor(query.type, query.id);
+        const repaired = saved ? await repairTitle(query.type, query.id, saved).catch(() => null) : null;
+        if (repaired && repaired.id !== query.id) {
+          const section = query.type === "tv" ? "series" : query.type;
+          navigate(`/${section}/${encodeURIComponent(repaired.id)}`, { replace: true });
+          return load(query.type, repaired.id);
+        }
+        throw error;
+      }
+    },
   );
 
   // While another title is loading, the resource still holds the previous one. Show nothing

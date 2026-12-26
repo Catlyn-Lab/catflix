@@ -131,6 +131,7 @@ type BridgeItem = {
   id: number | string;
   slug?: string;
   title: string;
+  originalTitle?: string | null;
   image?: string | null;
   type?: string;
   rating?: string | number | null;
@@ -264,9 +265,16 @@ export async function animeList(mode: AnimeMode, page = 1, genre?: string) {
   return { items, pages: Math.min(payload.totalPages ?? 1, 200) };
 }
 
-export async function animeSearch(term: string) {
+export async function animeSearchEntries(term: string) {
   const payload = await bridged<{ results?: BridgeItem[] }>(`/search?${params({ q: term })}`);
-  return (payload.results ?? []).map(animeItem);
+  return (payload.results ?? []).map((entry) => ({
+    ...animeItem(entry),
+    originalTitle: entry.originalTitle ? decode(entry.originalTitle) : null,
+  }));
+}
+
+export async function animeSearch(term: string): Promise<Item[]> {
+  return animeSearchEntries(term);
 }
 
 type BridgeDetail = BridgeItem & {
@@ -412,14 +420,17 @@ function animeRecord(id: string) {
           /* fall through to Catflix's server */
         }
       }
+      let missing = false;
       try {
         const response = await fetch(backendUrl(`/anime/detail?${params({ id })}`), {
           headers: { accept: "application/json" },
         });
         if (response.ok) return (await response.json()) as AnimeRecord;
+        if (response.status === 404) missing = true;
       } catch {
         /* fall through to the bridge */
       }
+      if (missing) throw new Error("that anime is not listed");
       const { numId, slug } = splitAnimeId(id);
       const payload = await bridged<BridgeDetail>(
         `/detail?${params({ id: numId || id, slug: slug || "-" })}`,

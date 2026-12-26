@@ -1,6 +1,7 @@
-import { useParams } from "@solidjs/router";
+import { useNavigate, useParams } from "@solidjs/router";
 import { createResource, Show } from "solid-js";
 import { details, season, type Details, type Episode } from "../lib/api";
+import { repairTitle, savedTitleFor } from "../lib/continue";
 import { downloadId, offlineCopy } from "../lib/downloads";
 import {
   animeDetails,
@@ -45,6 +46,7 @@ function Opening(props: { children: string }) {
 /** `#/watch/movie/:id` */
 export function WatchMovie() {
   const params = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const [found] = createResource(
     () => params.id,
     async (id) => {
@@ -55,15 +57,25 @@ export function WatchMovie() {
       } catch (error) {
         // No connection: a downloaded copy still plays, with what was saved about it.
         const copy = offlineCopy(downloadId({ kind: "movie", titleId: id }));
-        if (!copy) throw error;
-        return {
-          success: true,
-          id,
-          title: copy.title,
-          type: "movie",
-          poster: copy.poster,
-          backdrop: copy.backdrop,
-        } as Details;
+        if (copy) {
+          return {
+            success: true,
+            id,
+            title: copy.title,
+            type: "movie",
+            poster: copy.poster,
+            backdrop: copy.backdrop,
+          } as Details;
+        }
+        const saved = savedTitleFor("movie", id);
+        const repaired = saved ? await repairTitle("movie", id, saved).catch(() => null) : null;
+        if (repaired && repaired.id !== id) {
+          navigate(`/watch/movie/${encodeURIComponent(repaired.id)}`, { replace: true });
+          const item = await details("movie", repaired.id);
+          recordTitle("movie", repaired.id, item);
+          return item;
+        }
+        throw error;
       }
     },
   );
@@ -108,6 +120,7 @@ const loadEpisodes = async (kind: Kind, id: string, seasonNumber: number) => {
 /** `#/watch/episode/:kind/:seriesId/:season/:episode` */
 export function WatchEpisode() {
   const params = useParams<{ kind: string; seriesId: string; season: string; episode: string }>();
+  const navigate = useNavigate();
   const kind = (): Kind => (params.kind === "anime" || params.kind === "drama" ? params.kind : "tv");
   const seasonNumber = () => Number(params.season);
   const episodeNumber = () => Number(params.episode);
@@ -121,12 +134,26 @@ export function WatchEpisode() {
     async (query) => {
       const target = { kind: kind(), titleId: query.id, season: query.season };
       const copy = offlineCopy(downloadId({ ...target, episode: query.episode }));
+      let activeId = query.id;
       const loaded = await Promise.all([
         loadShow(kind(), query.id),
         loadEpisodes(kind(), query.id, query.season),
-      ]).catch((error) => {
-        if (!copy) throw error;
-        return null;
+      ]).catch(async (error) => {
+        if (copy) return null;
+        const saved = savedTitleFor(kind(), query.id);
+        const repaired = saved ? await repairTitle(kind(), query.id, saved).catch(() => null) : null;
+        if (repaired && repaired.id !== query.id) {
+          activeId = repaired.id;
+          navigate(
+            `/watch/episode/${kind()}/${encodeURIComponent(repaired.id)}/${query.season}/${query.episode}`,
+            { replace: true },
+          );
+          return Promise.all([
+            loadShow(kind(), repaired.id),
+            loadEpisodes(kind(), repaired.id, query.season),
+          ]);
+        }
+        throw error;
       });
       if (!loaded) {
         // No connection: the downloaded episode plays; "next" is the next downloaded one.
@@ -160,7 +187,7 @@ export function WatchEpisode() {
       const episode = episodes.find((entry) => entry.episode_number === query.episode);
       if (!episode) throw new Error(`episode ${query.episode} is not listed`);
       const following = episodes.find((entry) => entry.episode_number === query.episode + 1);
-      recordTitle(kind(), query.id, show);
+      recordTitle(kind(), activeId, show);
       return { show, episode, next: following };
     },
   );

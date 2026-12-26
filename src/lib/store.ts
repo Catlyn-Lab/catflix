@@ -206,16 +206,112 @@ export type Watched = {
  * Turn a record key into its title: `movie:<id>`, `episode:<id>:<s>:<e>`, or
  * `episode:anime:<id>:<s>:<e>` / `episode:drama:<id>:<s>:<e>` for those catalogues.
  */
+const validId = (value: string) => Boolean(value && value !== "undefined" && value !== "null");
+
 export function titleOf(type: string, id: string) {
-  if (type === "movie") return { kind: "movie" as TitleKind, id };
+  if (type === "movie") return validId(id) ? { kind: "movie" as TitleKind, id } : null;
   const parts = id.split(":");
   const extra = parts[0] === "anime" || parts[0] === "drama";
   const rest = extra ? parts.slice(1) : parts;
   if (rest.length < 3) return null;
   const [season, episode] = rest.slice(-2).map(Number);
   const seriesId = rest.slice(0, -2).join(":");
-  if (!seriesId || !Number.isFinite(season) || !Number.isFinite(episode)) return null;
+  if (!validId(seriesId) || !Number.isFinite(season) || !Number.isFinite(episode)) return null;
   return { kind: (extra ? parts[0] : "tv") as TitleKind, id: seriesId, season, episode };
+}
+
+/** Update stored title/poster for an existing title without changing its id, and sync. */
+export function refreshTitleMeta(kind: TitleKind, id: string, meta: WatchMeta) {
+  if (!meta.title && !meta.poster) return;
+  const map = read<WatchMap>(WATCH_KEY, {});
+  const now = Date.now();
+  let changed = false;
+  for (const [compound, record] of Object.entries(map)) {
+    const [type, ...rest] = compound.split(":");
+    const parsed = titleOf(type, rest.join(":"));
+    if (!parsed || parsed.kind !== kind || parsed.id !== id) continue;
+    const nextTitle = meta.title ?? record.title;
+    const nextPoster = meta.poster ?? record.poster;
+    if (nextTitle === record.title && nextPoster === record.poster) continue;
+    const updated: WatchRecord = {
+      ...record,
+      title: nextTitle,
+      poster: nextPoster,
+      updatedAt: Math.max(now, record.updatedAt + 1),
+    };
+    map[compound] = updated;
+    notify({ kind: "progress", key: compound, record: updated, updatedAt: updated.updatedAt });
+    changed = true;
+  }
+  if (changed) write(WATCH_KEY, map);
+  const listKeyName = `${kind}:${id}`;
+  for (const list of ["later", "titles"] as ListName[]) {
+    const existing = listItem<Record<string, unknown>>(list, listKeyName);
+    if (!existing) continue;
+    const nextTitle = meta.title ?? (existing.title as string | undefined);
+    const nextPoster = meta.poster ?? (existing.poster as string | null | undefined);
+    if (nextTitle === existing.title && nextPoster === existing.poster) continue;
+    putItem(list, listKeyName, { ...existing, title: nextTitle, poster: nextPoster });
+  }
+}
+
+/**
+ * Move every watch progress, Watch later and History entry for `(kind, oldId)` to `(kind, newId)`
+ * when a catalogue changes ids, refreshing title/poster and tombstoning the old keys so other
+ * signed-in devices pick up the migration automatically.
+ */
+export function migrateTitle(kind: TitleKind, oldId: string, newId: string, meta: WatchMeta = {}) {
+  if (!oldId || !newId || oldId === newId) {
+    refreshTitleMeta(kind, newId || oldId, meta);
+    return;
+  }
+  const map = read<WatchMap>(WATCH_KEY, {});
+  const now = Date.now();
+  let changed = false;
+  for (const [compound, record] of Object.entries({ ...map })) {
+    const [type, ...rest] = compound.split(":");
+    const parsed = titleOf(type, rest.join(":"));
+    if (!parsed || parsed.kind !== kind || parsed.id !== oldId) continue;
+    const targetKey =
+      kind === "movie"
+        ? `movie:${newId}`
+        : kind === "tv"
+          ? `episode:${newId}:${parsed.season}:${parsed.episode}`
+          : `episode:${kind}:${newId}:${parsed.season}:${parsed.episode}`;
+    const existing = map[targetKey];
+    const updatedAt = Math.max(now, record.updatedAt + 1, (existing?.updatedAt ?? 0) + 1);
+    const moved: WatchRecord =
+      existing && existing.updatedAt > record.updatedAt
+        ? { ...existing, title: meta.title ?? existing.title, poster: meta.poster ?? existing.poster, updatedAt }
+        : {
+            ...record,
+            title: meta.title ?? record.title,
+            poster: meta.poster ?? record.poster,
+            updatedAt,
+          };
+    map[targetKey] = moved;
+    delete map[compound];
+    notify({ kind: "progress", key: targetKey, record: moved, updatedAt });
+    notify({ kind: "progress", key: compound, record: null, updatedAt });
+    changed = true;
+  }
+  if (changed) write(WATCH_KEY, map);
+
+  const oldKey = `${kind}:${oldId}`;
+  const newKey = `${kind}:${newId}`;
+  for (const list of ["later", "titles"] as ListName[]) {
+    const existing = listItem<Record<string, unknown>>(list, oldKey);
+    if (!existing) continue;
+    if (!listItem(list, newKey)) {
+      putItem(list, newKey, {
+        ...existing,
+        id: newId,
+        title: meta.title ?? existing.title,
+        poster: meta.poster ?? existing.poster,
+      });
+    }
+    putItem(list, oldKey, null);
+  }
 }
 
 /** Each title watched, newest first, with the record watched last for it. */

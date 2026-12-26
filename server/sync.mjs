@@ -95,7 +95,7 @@ export async function handleSync(req, res, url, user) {
       for (const item of items) {
         const key = text(item.key, 200);
         const updatedAt = Math.min(Number(item.updatedAt) || 0, Date.now() + 60_000);
-        if (!key || !updatedAt) continue;
+        if (!key || !updatedAt || /(?:^|:)(?:undefined|null|NaN)(?:$|:)/.test(key)) continue;
         const position = Math.max(0, Number(item.position) || 0);
         const duration = Math.max(0, Number(item.duration) || 0);
         upsertProgress.run(
