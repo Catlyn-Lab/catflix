@@ -25,6 +25,8 @@ export const config = {
   backend: trimSlash(env.VITE_BACKEND_URL),
   /** Catalogue and playback API hosts, tried in turn. */
   catalogueHosts: list(env.VITE_CATALOGUE_HOSTS),
+  /** Optional embed player base URL for films and series. */
+  embedBase: trimSlash(env.VITE_EMBED_BASE),
   /** Anime: the JSON bridge, the site itself, and the stream resolver. */
   animeBridge: trimSlash(env.VITE_ANIME_BRIDGE),
   animeSite: trimSlash(env.VITE_ANIME_SITE),
