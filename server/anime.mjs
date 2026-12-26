@@ -221,14 +221,15 @@ export async function enrichAnimeItems(items) {
     }
   }
   if (missing.length && config.animeSite) {
+    const batch = missing.slice(0, 30);
     let cursor = 0;
     const worker = async () => {
-      while (cursor < missing.length) {
-        const numId = missing[cursor++];
+      while (cursor < batch.length) {
+        const numId = batch[cursor++];
         resolved.set(numId, await loadAnimeMeta(numId));
       }
     };
-    await Promise.all(Array.from({ length: Math.min(8, missing.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(4, batch.length) }, worker));
   }
   return items.map((item) => {
     const numId = splitAnimeId(item.id).numId;
@@ -348,17 +349,23 @@ function cached(map, key, ttl) {
 }
 
 async function siteJson(path) {
-  const response = await fetch(`${config.animeSite}${path}`, {
-    headers: {
-      "user-agent": USER_AGENT,
-      accept: "application/json",
-      "x-requested-with": "XMLHttpRequest",
-      referer: `${config.animeSite}/`,
-    },
-    signal: AbortSignal.timeout(TIMEOUT),
-  });
-  if (!response.ok) throw new Error(`the anime site answered ${response.status}`);
-  return response.json();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await fetch(`${config.animeSite}${path}`, {
+      headers: {
+        "user-agent": USER_AGENT,
+        accept: "application/json",
+        "x-requested-with": "XMLHttpRequest",
+        referer: `${config.animeSite}/`,
+      },
+      signal: AbortSignal.timeout(TIMEOUT),
+    });
+    if (response.status === 429 && attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      continue;
+    }
+    if (!response.ok) throw new Error(`the anime site answered ${response.status}`);
+    return response.json();
+  }
 }
 
 async function fetchBridgeJson(target) {
@@ -504,13 +511,15 @@ export async function handleAnimeList(req, res, url) {
         .map((part) => part.value);
       const seen = new Set();
       const merged = [];
-      // Put erotica and hentai alongside ecchi on page 1 so all three appear together.
-      const ordered = page === 1 ? [...ok.slice(1), ok[0]].filter(Boolean) : ok;
-      for (const part of ordered) {
-        for (const item of part.items) {
-          if (seen.has(item.id)) continue;
+      // Interleave ecchi, erotica and hentai cleanly (capped at 36 per page to keep loads fast).
+      const maxLen = Math.max(0, ...ok.map((part) => part.items.length));
+      for (let idx = 0; idx < maxLen && merged.length < 36; idx++) {
+        for (const part of ok) {
+          const item = part.items[idx];
+          if (!item || seen.has(item.id)) continue;
           seen.add(item.id);
           merged.push(item);
+          if (merged.length >= 36) break;
         }
       }
       const pages = Math.max(page, ...ok.map((part) => part.pages));
@@ -612,7 +621,7 @@ export async function handleAnimeDetail(req, res, url) {
       quality: pageMeta?.quality ?? null,
       episodes: epData.episodes,
     };
-    remember(detailCache, parsed.numId, value);
+    if (epData.episodes.length) remember(detailCache, parsed.numId, value);
     return send(res, 200, value, { "Cache-Control": "public, max-age=600" });
   } catch (error) {
     return fail(res, 502, `the anime catalogue could not be reached: ${error.message}`);
