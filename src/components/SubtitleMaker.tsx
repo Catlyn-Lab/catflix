@@ -94,6 +94,10 @@ export default function SubtitleMaker(props: {
       )?.code ?? "",
     );
   });
+  // Keep the translator selected when AI subtitle translation is disabled.
+  createEffect(() => {
+    if (!options()?.ai && method() === "ai") setMethod("translate");
+  });
   // Move off a tone that already exists for the chosen language.
   createEffect(() => {
     if (method() !== "ai" || !toneTaken(tone())) return;
@@ -182,61 +186,63 @@ export default function SubtitleMaker(props: {
           </select>
         </label>
 
-        <div class="maker-field" role="radiogroup" aria-label={t("maker.how")}>
-          <span>{t("maker.how")}</span>
-          <div class="maker-choices">
-            <button
-              role="radio"
-              aria-checked={method() === "translate"}
-              data-active={method() === "translate" || undefined}
-              onClick={() => setMethod("translate")}
-            >
-              <strong>{t("maker.translator")}</strong>
-              <small>{t("maker.translatorHint")}</small>
-            </button>
-            <button
-              role="radio"
-              aria-checked={method() === "ai"}
-              data-active={method() === "ai" || undefined}
-              disabled={!options()?.ai || (!account() && !canSignIn())}
-              onClick={pickAi}
-            >
-              <strong>{t("maker.ai")}</strong>
-              <small>{aiHint()}</small>
-            </button>
-          </div>
-        </div>
-
-        <Show when={method() === "ai"}>
-          <div class="maker-field" role="radiogroup" aria-label={t("maker.tone")}>
-            <span>{t("maker.tone")}</span>
-            <div class="filters maker-tones">
-              <For each={options()?.tones ?? []}>
-                {(entry) => (
-                  <button
-                    role="radio"
-                    aria-checked={tone() === entry}
-                    data-active={tone() === entry || undefined}
-                    disabled={toneTaken(entry)}
-                    title={toneTaken(entry) ? t("maker.toneMade") : undefined}
-                    onClick={() => setTone(entry)}
-                  >
-                    {t(TONE_LABEL[entry])}
-                  </button>
-                )}
-              </For>
+        <Show when={options()?.ai}>
+          <div class="maker-field" role="radiogroup" aria-label={t("maker.how")}>
+            <span>{t("maker.how")}</span>
+            <div class="maker-choices">
+              <button
+                role="radio"
+                aria-checked={method() === "translate"}
+                data-active={method() === "translate" || undefined}
+                onClick={() => setMethod("translate")}
+              >
+                <strong>{t("maker.translator")}</strong>
+                <small>{t("maker.translatorHint")}</small>
+              </button>
+              <button
+                role="radio"
+                aria-checked={method() === "ai"}
+                data-active={method() === "ai" || undefined}
+                disabled={!options()?.ai || (!account() && !canSignIn())}
+                onClick={pickAi}
+              >
+                <strong>{t("maker.ai")}</strong>
+                <small>{aiHint()}</small>
+              </button>
             </div>
-            <Show when={tone() === "custom"}>
-              <input
-                class="maker-input"
-                type="text"
-                maxLength={160}
-                placeholder={t("maker.customPlaceholder")}
-                value={custom()}
-                onInput={(event) => setCustom(event.currentTarget.value)}
-              />
-            </Show>
           </div>
+
+          <Show when={method() === "ai"}>
+            <div class="maker-field" role="radiogroup" aria-label={t("maker.tone")}>
+              <span>{t("maker.tone")}</span>
+              <div class="filters maker-tones">
+                <For each={options()?.tones ?? []}>
+                  {(entry) => (
+                    <button
+                      role="radio"
+                      aria-checked={tone() === entry}
+                      data-active={tone() === entry || undefined}
+                      disabled={toneTaken(entry)}
+                      title={toneTaken(entry) ? t("maker.toneMade") : undefined}
+                      onClick={() => setTone(entry)}
+                    >
+                      {t(TONE_LABEL[entry])}
+                    </button>
+                  )}
+                </For>
+              </div>
+              <Show when={tone() === "custom"}>
+                <input
+                  class="maker-input"
+                  type="text"
+                  maxLength={160}
+                  placeholder={t("maker.customPlaceholder")}
+                  value={custom()}
+                  onInput={(event) => setCustom(event.currentTarget.value)}
+                />
+              </Show>
+            </div>
+          </Show>
         </Show>
 
         <Show when={error()}>

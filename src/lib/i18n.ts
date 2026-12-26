@@ -331,8 +331,7 @@ const en = {
   "player.subtitleNotice": "Not available: only a notice from its site",
   "maker.create": "Create subtitle…",
   "maker.title": "Create a subtitle",
-  "maker.signInNeeded":
-    "Sign in to create subtitles in your language, with the translator or with AI. It's free.",
+  "maker.signInNeeded": "Sign in to create subtitles in your language. It's free.",
   "maker.from": "From",
   "maker.into": "Into",
   "maker.youMade": "{language} — you made this already",
@@ -681,7 +680,7 @@ const id: Record<Phrase, string> = {
   "player.subtitleNotice": "Tidak tersedia: hanya berisi pemberitahuan dari situsnya",
   "maker.create": "Buat subtitle…",
   "maker.title": "Buat subtitle",
-  "maker.signInNeeded": "Masuk untuk membuat subtitle dalam bahasamu, dengan penerjemah atau AI. Gratis.",
+  "maker.signInNeeded": "Masuk untuk membuat subtitle dalam bahasamu. Gratis.",
   "maker.from": "Dari",
   "maker.into": "Ke",
   "maker.youMade": "{language} — sudah Anda buat",

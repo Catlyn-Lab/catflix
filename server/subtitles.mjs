@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { resolveAnimeEpisode } from "./anime.mjs";
-import { aiReady, config } from "./config.mjs";
+import { config } from "./config.mjs";
 import { db } from "./db.mjs";
 import { TONES, languageName, translateWithAi } from "./ai.mjs";
 import { translateLines } from "./translate.mjs";
@@ -318,7 +318,8 @@ export async function handleSubtitles(req, res, url, user) {
     return send(res, 200, {
       languages: LANGUAGES.map((code) => ({ code, name: languageName(code) })),
       tones: [...Object.keys(TONES), "custom"],
-      ai: aiReady(),
+      // AI subtitle translation is currently disabled; machine translation remains available.
+      ai: false,
       signedIn: Boolean(user),
     });
   }
@@ -362,16 +363,7 @@ export async function handleSubtitles(req, res, url, user) {
 
     let tone = "";
     if (method === "ai") {
-      if (!user) return fail(res, 401, "sign in to create subtitles with AI");
-      if (!aiReady()) return fail(res, 503, "AI subtitles are not set up yet");
-      if (body.tone === "custom") {
-        const custom = String(body.customTone ?? "")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 160);
-        if (!custom) return fail(res, 400, "describe the tone you want");
-        tone = `custom:${custom}`;
-      } else tone = Object.hasOwn(TONES, body.tone) ? body.tone : "neutral";
+      return fail(res, 403, "AI subtitles are currently disabled");
     }
 
     const hash = sha(sourceUrl);
