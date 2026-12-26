@@ -336,27 +336,14 @@ async function siteJson(path) {
 }
 
 async function fetchBridgeJson(target) {
-  const attempts = [
-    () =>
-      fetch(target, {
-        headers: { accept: "application/json", origin: "http://localhost:1420" },
-        signal: AbortSignal.timeout(TIMEOUT),
-      }),
-    ...config.catalogueHosts.map(
-      (host) => () =>
-        fetch(`${host}/api/proxy?url=${encodeURIComponent(target)}`, {
-          headers: { accept: "application/json" },
-          signal: AbortSignal.timeout(TIMEOUT),
-        }),
-    ),
-  ];
-  for (const run of attempts) {
-    try {
-      const response = await run();
-      if (response.ok) return await response.json();
-    } catch {
-      /* try the next way */
-    }
+  try {
+    const response = await fetch(target, {
+      headers: { accept: "application/json", origin: "http://localhost:1420" },
+      signal: AbortSignal.timeout(TIMEOUT),
+    });
+    if (response.ok) return await response.json();
+  } catch {
+    /* bridge unreachable */
   }
   return null;
 }
@@ -527,6 +514,30 @@ export async function handleAnimeMeta(req, res) {
     enriched.map((entry) => [entry.id, { rating: entry.rating ?? null, year: entry.year ?? null }]),
   );
   return send(res, 200, { meta }, { "Cache-Control": "public, max-age=600" });
+}
+
+/** GET /anime/search?q=<term> — search anime directly through the bridge, enriched with MAL meta. */
+export async function handleAnimeSearch(req, res, url) {
+  if (req.method !== "GET") return fail(res, 405, "read only");
+  if (!config.animeBridge) return fail(res, 503, "the anime catalogue is not set up");
+  const term = (url.searchParams.get("q") ?? "").trim().slice(0, 120);
+  if (!term) return send(res, 200, { items: [] });
+  const payload = await fetchBridgeJson(
+    `${config.animeBridge}/search?${new URLSearchParams({ q: term })}`,
+  );
+  if (!payload) return fail(res, 502, "the anime catalogue could not be reached");
+  const raw = (payload.results ?? []).map((entry) => ({
+    id: entry.slug ? `${entry.slug}-${entry.id}` : String(entry.id),
+    title: decode(entry.title),
+    originalTitle: entry.originalTitle ? decode(entry.originalTitle) : null,
+    type: "anime",
+    image: entry.image ?? null,
+    poster: entry.image ?? null,
+    rating: entry.rating != null ? String(entry.rating) : null,
+    year: entry.year != null ? String(entry.year) : null,
+  }));
+  const items = await enrichAnimeItems(raw);
+  return send(res, 200, { items }, { "Cache-Control": "public, max-age=300" });
 }
 
 /** GET /anime/detail?id=<slug-id or id> */

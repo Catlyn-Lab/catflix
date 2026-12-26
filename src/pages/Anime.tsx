@@ -2,7 +2,8 @@ import { createResource, createSignal, For, Show } from "solid-js";
 import type { Item } from "../lib/api";
 import { ANIME_GENRES, animeList, type AnimeMode } from "../lib/sources";
 import { t } from "../lib/i18n";
-import { Card, Empty, SkeletonGrid, State } from "../components/ui";
+import { Card, Empty, InfiniteSentinel, SkeletonGrid, State } from "../components/ui";
+import { createInfiniteList } from "../lib/infinite";
 import { trendingFor } from "../lib/trending";
 
 const MODES: { id: AnimeMode; label: "anime.popular" | "anime.ongoing" | "anime.newest" | "anime.az" }[] = [
@@ -15,26 +16,24 @@ const MODES: { id: AnimeMode; label: "anime.popular" | "anime.ongoing" | "anime.
 export default function Anime() {
   const [genre, setGenre] = createSignal<string | null>(null);
   const [mode, setMode] = createSignal<AnimeMode>("trending");
-  const [page, setPage] = createSignal(1);
 
   const genres = () => ANIME_GENRES;
 
   // "Trending now": the ranking from the anime database (see trending.ts), not the site's order.
   const [trending, setTrending] = createSignal(false);
   const [trendRow] = createResource(async () => (await trendingFor("anime"))[0] ?? null);
-  const [result, resultCtl] = createResource(
-    () => ({ genre: genre(), mode: mode(), page: page(), trending: trending() }),
-    async (query) =>
+  const list = createInfiniteList(
+    () => ({ genre: genre(), mode: mode(), trending: trending() }),
+    async (query, page) =>
       query.trending
         ? { items: trendRow()?.items ?? (await trendingFor("anime"))[0]?.items ?? [], pages: 1 }
-        : animeList(query.mode, query.page, query.genre ?? undefined),
+        : animeList(query.mode, page, query.genre ?? undefined),
   );
 
   const pick = (patch: { genre?: string | null; mode?: AnimeMode }) => {
     setTrending(false);
     if (patch.genre !== undefined) setGenre(patch.genre);
     if (patch.mode !== undefined) setMode(patch.mode);
-    setPage(1);
   };
 
   return (
@@ -46,10 +45,7 @@ export default function Anime() {
             <button
               data-active={trending() || undefined}
               title={t("trend.source", { platform: trendRow()!.platform })}
-              onClick={() => {
-                setTrending(true);
-                setPage(1);
-              }}
+              onClick={() => setTrending(true)}
             >
               {t("trend.now")}
             </button>
@@ -81,40 +77,32 @@ export default function Anime() {
       </div>
 
       <Show
-        when={!result.error}
+        when={!list.error()}
         fallback={
           <State error>
             <strong>{t("anime.error")}</strong>
-            <span>{String(result.error?.message ?? result.error)}</span>
-            <button class="btn btn-ghost" onClick={() => void resultCtl.refetch()}>
+            <span>{String((list.error() as Error)?.message ?? list.error())}</span>
+            <button class="btn btn-ghost" onClick={() => list.retry()}>
               {t("common.retry")}
             </button>
           </State>
         }
       >
-        <Show when={!result.loading} fallback={<SkeletonGrid />}>
+        <Show when={!list.loading()} fallback={<SkeletonGrid />}>
           <Show
-            when={result()?.items.length}
+            when={list.items().length}
             fallback={<Empty title={t("anime.emptyTitle")} hint={t("anime.emptyHint")} />}
           >
             <div class="grid">
-              <For each={result()!.items}>{(item: Item) => <Card item={item} />}</For>
+              <For each={list.items()}>{(item: Item) => <Card item={item} />}</For>
             </div>
-            <Show when={(result()?.pages ?? 1) > 1}>
-              <div class="pager">
-                <button class="btn btn-ghost" disabled={page() <= 1} onClick={() => setPage((n) => n - 1)}>
-                  {t("browse.previous")}
-                </button>
-                <span>{t("browse.page", { page: page(), pages: result()!.pages })}</span>
-                <button
-                  class="btn btn-ghost"
-                  disabled={page() >= (result()!.pages ?? 1)}
-                  onClick={() => setPage((n) => n + 1)}
-                >
-                  {t("browse.next")}
-                </button>
-              </div>
-            </Show>
+            <InfiniteSentinel
+              hasMore={list.hasMore()}
+              loading={list.loadingMore()}
+              error={list.moreError()}
+              onLoad={() => list.loadMore()}
+              onRetry={() => list.retry()}
+            />
           </Show>
         </Show>
       </Show>

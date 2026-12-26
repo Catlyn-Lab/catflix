@@ -37,6 +37,7 @@ import {
   handleAnimeList,
   handleAnimeMeta,
   handleAnimeResolve,
+  handleAnimeSearch,
   handleAnimeStream,
 } from "./anime.mjs";
 import { handleDramaGenres, startDramaGenres } from "./dramaGenres.mjs";
@@ -99,6 +100,50 @@ async function forward(req, res) {
 
 const locked = (hostname) =>
   config.lockedHosts.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`));
+
+const dramaHost = (() => {
+  try {
+    return config.dramaSite ? new URL(config.dramaSite).hostname.toLowerCase() : "";
+  } catch {
+    return "";
+  }
+})();
+
+/** Relay a poster image from the drama catalogue site (it refuses hot-linking). */
+async function dramaPoster(req, res, url) {
+  if (req.method !== "GET" && req.method !== "HEAD") return fail(res, 405, "read only");
+  if (!dramaHost) return fail(res, 503, "the drama catalogue is not set up");
+  let target;
+  try {
+    target = new URL(url.searchParams.get("url") ?? "");
+  } catch {
+    return fail(res, 400, "missing url");
+  }
+  const host = target.hostname.toLowerCase();
+  if (target.protocol !== "https:" || (host !== dramaHost && !host.endsWith(`.${dramaHost}`))) {
+    return fail(res, 403, "not a drama poster host");
+  }
+  try {
+    const upstream = await fetch(target, {
+      method: req.method,
+      headers: { "user-agent": USER_AGENT, accept: "image/*,*/*;q=0.8", referer: `${config.dramaSite}/` },
+      signal: AbortSignal.timeout(TIMEOUT),
+    });
+    if (!upstream.ok) return fail(res, 502, `the image host answered ${upstream.status}`);
+    const contentType = upstream.headers.get("content-type") ?? "image/jpeg";
+    if (!/^image\//i.test(contentType)) return fail(res, 415, "not an image");
+    res.writeHead(200, {
+      "Content-Type": contentType,
+      "Cache-Control": "public, max-age=86400",
+      "Access-Control-Allow-Origin": "*",
+    });
+    if (upstream.body && req.method === "GET") Readable.fromWeb(upstream.body).pipe(res);
+    else res.end();
+  } catch {
+    if (!res.headersSent) fail(res, 502, "the image host did not answer");
+    else res.destroy();
+  }
+}
 
 /** Headers a browser sends for a media element but not for a page; the hosts tell bots by them. */
 const MEDIA_HEADERS = subresourceHeaders("video");
@@ -232,9 +277,17 @@ async function route(req, res) {
     cors(req, res);
     return handleDramaGenres(req, res, url);
   }
+  if (at === "/drama/poster") {
+    cors(req, res);
+    return dramaPoster(req, res, url);
+  }
   if (at === "/anime/list") {
     cors(req, res);
     return handleAnimeList(req, res, url);
+  }
+  if (at === "/anime/search") {
+    cors(req, res);
+    return handleAnimeSearch(req, res, url);
   }
   if (at === "/anime/detail") {
     cors(req, res);

@@ -2,7 +2,8 @@ import { createResource, createSignal, For, Show } from "solid-js";
 import { clean } from "../lib/format";
 import { discover, genres as fetchGenres, type Item, type MediaType } from "../lib/api";
 import { genreName, t, type Phrase } from "../lib/i18n";
-import { Card, Empty, SkeletonGrid, State } from "../components/ui";
+import { Card, Empty, InfiniteSentinel, SkeletonGrid, State } from "../components/ui";
+import { createInfiniteList } from "../lib/infinite";
 import { trendingFor } from "../lib/trending";
 import { track } from "../lib/analytics";
 
@@ -15,7 +16,6 @@ const ORDERS: { id: string; label: Phrase }[] = [
 export default function Browse(props: { type: MediaType }) {
   const [genre, setGenre] = createSignal<number | null>(null);
   const [order, setOrder] = createSignal("popular");
-  const [page, setPage] = createSignal(1);
 
   const [genreList] = createResource(fetchGenres);
   // "Trending on <platform>": that platform's list instead of the catalogue's pages.
@@ -25,14 +25,14 @@ export default function Browse(props: { type: MediaType }) {
     (type) => trendingFor(type),
   );
 
-  const [result, resultCtl] = createResource(
-    () => ({ genre: genre(), order: order(), page: page(), type: props.type, trend: trend() }),
-    async (query) => {
+  const list = createInfiniteList(
+    () => ({ genre: genre(), order: order(), type: props.type, trend: trend() }),
+    async (query, page) => {
       if (query.trend) {
         const row = (await trendingFor(query.type)).find((entry) => entry.id === query.trend);
         return { items: row?.items ?? [], pages: 1 };
       }
-      const payload = await discover(query.type, query.page, query.genre ?? undefined);
+      const payload = await discover(query.type, page, query.genre ?? undefined);
       let items = clean(payload.results);
       if (query.order === "rating") {
         items = items.sort((a, b) => Number(b.rating ?? 0) - Number(a.rating ?? 0));
@@ -49,12 +49,6 @@ export default function Browse(props: { type: MediaType }) {
     else if (patch.genre !== undefined) setTrend(null);
     if (patch.genre !== undefined) setGenre(patch.genre);
     if (patch.order !== undefined) setOrder(patch.order);
-    setPage(1);
-  };
-
-  const turn = (step: number) => {
-    setPage((number) => number + step);
-    document.querySelector(".main")?.scrollTo({ top: 0 });
   };
 
   return (
@@ -112,41 +106,32 @@ export default function Browse(props: { type: MediaType }) {
       </div>
 
       <Show
-        when={!result.error}
+        when={!list.error()}
         fallback={
           <State error>
             <strong>{t("browse.error")}</strong>
-            <span>{String(result.error?.message ?? result.error)}</span>
-            <button class="btn btn-ghost" onClick={() => void resultCtl.refetch()}>
+            <span>{String((list.error() as Error)?.message ?? list.error())}</span>
+            <button class="btn btn-ghost" onClick={() => list.retry()}>
               {t("common.retry")}
             </button>
           </State>
         }
       >
-        <Show when={!result.loading} fallback={<SkeletonGrid />}>
+        <Show when={!list.loading()} fallback={<SkeletonGrid />}>
           <Show
-            when={result()?.items.length}
+            when={list.items().length}
             fallback={<Empty title={t("browse.emptyTitle")} hint={t("browse.emptyHint")} />}
           >
             <div class="grid">
-              <For each={result()!.items}>{(item: Item) => <Card item={item} />}</For>
+              <For each={list.items()}>{(item: Item) => <Card item={item} />}</For>
             </div>
-
-            <Show when={(result()?.pages ?? 1) > 1}>
-              <div class="pager">
-                <button class="btn btn-ghost" disabled={page() <= 1} onClick={() => turn(-1)}>
-                  {t("browse.previous")}
-                </button>
-                <span>{t("browse.page", { page: page(), pages: result()!.pages })}</span>
-                <button
-                  class="btn btn-ghost"
-                  disabled={page() >= (result()?.pages ?? 1)}
-                  onClick={() => turn(1)}
-                >
-                  {t("browse.next")}
-                </button>
-              </div>
-            </Show>
+            <InfiniteSentinel
+              hasMore={list.hasMore()}
+              loading={list.loadingMore()}
+              error={list.moreError()}
+              onLoad={() => list.loadMore()}
+              onRetry={() => list.retry()}
+            />
           </Show>
         </Show>
       </Show>

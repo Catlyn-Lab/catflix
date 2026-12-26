@@ -93,7 +93,12 @@ async function matchAnime(entry) {
     async () => {
       for (const name of names.filter(Boolean)) {
         const target = `${config.animeBridge}/search?q=${encodeURIComponent(name)}`;
-        const answer = await catalogue(`/api/proxy?url=${encodeURIComponent(target)}`);
+        const answer = await fetch(target, {
+          headers: { accept: "application/json", origin: "http://localhost:1420" },
+          signal: AbortSignal.timeout(TIMEOUT),
+        })
+          .then((response) => (response.ok ? response.json() : null))
+          .catch(() => null);
         const wanted = new Set(names.filter(Boolean).map(normal));
         const hit = (answer?.results ?? []).find((item) => wanted.has(normal(item.title)));
         if (hit) {

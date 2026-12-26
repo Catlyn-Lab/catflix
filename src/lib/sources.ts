@@ -12,7 +12,6 @@ import {
   backendUrl,
   params,
   SAME_ORIGIN,
-  url as apiUrl,
   type Details,
   type Episode,
   type Item,
@@ -68,7 +67,7 @@ async function readJson<T>(target: string): Promise<T> {
   return JSON.parse(await readText(target)) as T;
 }
 
-/** Read a URL as text through the same chain as `readJson`. Subtitle files use it too. */
+/** Read a URL as text: the app's own request first, then the Reader (never the film proxy). */
 export async function readText(target: string, kind: NativeKind = "page"): Promise<string> {
   const attempts: (() => Promise<string>)[] = [
     ...(isNative() ? [async () => (await nativeGet(target, DRAMA_REFERER, kind)).body] : []),
@@ -79,7 +78,6 @@ export async function readText(target: string, kind: NativeKind = "page"): Promi
       if (!payload.data?.content) throw new Error("the reader returned nothing");
       return payload.data.content;
     },
-    async () => (await proxied(target)).text(),
   ];
   let lastError: Error = new Error("the source could not be read");
   for (const read of attempts) {
@@ -93,8 +91,8 @@ export async function readText(target: string, kind: NativeKind = "page"): Promi
   throw lastError;
 }
 
-/** The drama site's uploads refuse hot-linking, so posters load through Catflix's proxy. */
-const poster = (url?: string | null) => (url ? apiUrl(`/api/proxy?${params({ url })}`) : null);
+/** The drama site's uploads refuse hot-linking, so posters load through Catflix's own server. */
+const poster = (url?: string | null) => (url ? backendUrl(`/drama/poster?${params({ url })}`) : null);
 
 /** The anime bridge only allows `http://localhost:1420`, so it is read through our proxy. */
 async function bridged<T>(path: string): Promise<T> {
@@ -324,6 +322,19 @@ export async function animeList(mode: AnimeMode, page = 1, genre?: string) {
 }
 
 export async function animeSearchEntries(term: string) {
+  try {
+    const response = await fetch(backendUrl(`/anime/search?${params({ q: term })}`), {
+      headers: { accept: "application/json" },
+    });
+    if (response.ok) {
+      const payload = (await response.json()) as {
+        items?: (Item & { originalTitle?: string | null })[];
+      };
+      if (Array.isArray(payload.items)) return payload.items;
+    }
+  } catch {
+    /* fall through to bridge */
+  }
   const payload = await bridged<{ results?: BridgeItem[] }>(`/search?${params({ q: term })}`);
   const items = (payload.results ?? []).map((entry) => ({
     ...animeItem(entry),
@@ -952,10 +963,8 @@ export async function dramaStreams(slug: string, episode: number): Promise<Strea
   const sources = await playlists(postId);
   const chosen = sources[episode - 1];
   if (!chosen) return { success: true, sources: [], subtitles: [] };
-  const host = new URL(chosen.url).hostname;
   // Referer-locked hosts play through a relay: the app's own, or the website's server
   // (`server.mjs`). In local development in a plain browser there is none, and they can't play.
-  const locked = config.lockedHosts.test(host);
   /** The address to play from, through the relay when the host insists on its own site. */
   const via = (url: string) =>
     !config.lockedHosts.test(new URL(url).hostname)
@@ -983,7 +992,8 @@ export async function dramaStreams(slug: string, episode: number): Promise<Strea
         url: via(chosen.url),
         type: chosen.url.includes(".m3u8") ? "hls" : "mp4",
         server: "drama",
-        skipProxy: locked || config.directHosts.test(host),
+        // Drama streams play directly or via Catflix's own relay — never the film catalogue proxy.
+        skipProxy: true,
       },
     ],
     subtitles: chosen.subtitles.map((entry) => ({ ...entry, url: subtitle(entry.url), source: entry.url })),

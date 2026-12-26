@@ -1,7 +1,7 @@
 /** Icons and small shared pieces. */
 
 import { A } from "@solidjs/router";
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { getProgress } from "../lib/store";
 import { rating, year } from "../lib/format";
 import { LANGUAGES, language, setLanguage, t, type Language } from "../lib/i18n";
@@ -391,6 +391,63 @@ export function SkeletonRails(props: { rows?: number }) {
         )}
       </For>
     </div>
+  );
+}
+
+/** Bottom sentinel that triggers loading the next page as the viewer scrolls down. */
+export function InfiniteSentinel(props: {
+  hasMore: boolean;
+  loading: boolean;
+  error?: unknown;
+  onLoad: () => void;
+  onRetry: () => void;
+}) {
+  const [sentinel, setSentinel] = createSignal<HTMLDivElement | undefined>();
+
+  const checkVisible = () => {
+    const node = sentinel();
+    if (!node || !props.hasMore || props.loading || props.error) return;
+    const root = document.querySelector(".main");
+    const bottom = root ? root.getBoundingClientRect().bottom : window.innerHeight;
+    if (node.getBoundingClientRect().top <= bottom + 500) props.onLoad();
+  };
+
+  createEffect(() => {
+    const node = sentinel();
+    if (!node) return;
+    const root = document.querySelector(".main");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) props.onLoad();
+      },
+      { root, rootMargin: "500px 0px" },
+    );
+    observer.observe(node);
+    onCleanup(() => observer.disconnect());
+  });
+
+  // Re-check after a page finishes loading in case the viewport still has room below.
+  createEffect(() => {
+    sentinel();
+    if (!props.loading && props.hasMore && !props.error) {
+      queueMicrotask(checkVisible);
+    }
+  });
+
+  return (
+    <Show when={props.hasMore || props.loading || props.error}>
+      <div class="load-more" ref={setSentinel} aria-live="polite">
+        <Show when={props.loading}>
+          <span class="spinner" aria-hidden="true" />
+          <span>{t("common.loading")}</span>
+        </Show>
+        <Show when={!props.loading && props.error}>
+          <button class="btn btn-ghost" onClick={() => props.onRetry()}>
+            {t("common.retry")}
+          </button>
+        </Show>
+      </div>
+    </Show>
   );
 }
 

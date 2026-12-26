@@ -9,42 +9,41 @@ import {
   dramaListByGenre,
 } from "../lib/sources";
 import { phraseOr, t } from "../lib/i18n";
-import { Card, Empty, SkeletonGrid, State } from "../components/ui";
+import { Card, Empty, InfiniteSentinel, SkeletonGrid, State } from "../components/ui";
+import { createInfiniteList } from "../lib/infinite";
 import { trendingFor } from "../lib/trending";
 
 export default function Drama() {
   const [region, setRegion] = createSignal<number | null>(null);
   const [kind, setKind] = createSignal<number | null>(null);
   const [state, setState] = createSignal<number | null>(null);
-  const [page, setPage] = createSignal(1);
 
   // "Trending now": the dramas popular on the platforms this week (see trending.ts).
   const [trending, setTrending] = createSignal(false);
   // Genres worked out by Catflix's server (the drama catalogue has none of its own).
   const [genre, setGenre] = createSignal<string | null>(null);
   const [genres] = createResource(() => dramaGenres().catch(() => []));
-  const [result, resultCtl] = createResource(
+  const list = createInfiniteList(
     () => ({
       region: region(),
       kind: kind(),
       state: state(),
-      page: page(),
       trending: trending(),
       genre: genre(),
     }),
-    async (query) =>
+    async (query, page) =>
       query.trending
         ? { items: (await trendingFor("drama"))[0]?.items ?? [], pages: 1 }
         : query.genre
           ? dramaListByGenre(
               query.genre,
-              query.page,
+              page,
               query.region ?? undefined,
               query.kind ?? undefined,
               query.state ?? undefined,
             )
           : dramaList(
-              query.page,
+              page,
               query.region ?? undefined,
               query.kind ?? undefined,
               query.state ?? undefined,
@@ -62,12 +61,6 @@ export default function Drama() {
     if (patch.region !== undefined) setRegion(patch.region);
     if (patch.kind !== undefined) setKind(patch.kind);
     if (patch.state !== undefined) setState(patch.state);
-    setPage(1);
-  };
-
-  const turn = (step: number) => {
-    setPage((number) => number + step);
-    document.querySelector(".main")?.scrollTo({ top: 0 });
   };
 
   return (
@@ -75,13 +68,7 @@ export default function Drama() {
       <header class="page-head">
         <h1>{t("nav.drama")}</h1>
         <div class="segmented" role="group" aria-label={t("drama.kind")}>
-          <button
-            data-active={trending() || undefined}
-            onClick={() => {
-              setTrending(true);
-              setPage(1);
-            }}
-          >
+          <button data-active={trending() || undefined} onClick={() => setTrending(true)}>
             {t("trend.now")}
           </button>
           <button
@@ -151,40 +138,32 @@ export default function Drama() {
       </div>
 
       <Show
-        when={!result.error}
+        when={!list.error()}
         fallback={
           <State error>
             <strong>{t("drama.error")}</strong>
-            <span>{String(result.error?.message ?? result.error)}</span>
-            <button class="btn btn-ghost" onClick={() => void resultCtl.refetch()}>
+            <span>{String((list.error() as Error)?.message ?? list.error())}</span>
+            <button class="btn btn-ghost" onClick={() => list.retry()}>
               {t("common.retry")}
             </button>
           </State>
         }
       >
-        <Show when={!result.loading} fallback={<SkeletonGrid />}>
+        <Show when={!list.loading()} fallback={<SkeletonGrid />}>
           <Show
-            when={result()?.items.length}
+            when={list.items().length}
             fallback={<Empty title={t("drama.emptyTitle")} hint={t("drama.emptyHint")} />}
           >
             <div class="grid">
-              <For each={result()!.items}>{(item: Item) => <Card item={item} />}</For>
+              <For each={list.items()}>{(item: Item) => <Card item={item} />}</For>
             </div>
-            <Show when={(result()?.pages ?? 1) > 1}>
-              <div class="pager">
-                <button class="btn btn-ghost" disabled={page() <= 1} onClick={() => turn(-1)}>
-                  {t("browse.previous")}
-                </button>
-                <span>{t("browse.page", { page: page(), pages: result()!.pages })}</span>
-                <button
-                  class="btn btn-ghost"
-                  disabled={page() >= (result()!.pages ?? 1)}
-                  onClick={() => turn(1)}
-                >
-                  {t("browse.next")}
-                </button>
-              </div>
-            </Show>
+            <InfiniteSentinel
+              hasMore={list.hasMore()}
+              loading={list.loadingMore()}
+              error={list.moreError()}
+              onLoad={() => list.loadMore()}
+              onRetry={() => list.retry()}
+            />
           </Show>
         </Show>
       </Show>
