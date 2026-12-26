@@ -357,8 +357,14 @@ export default function Player(props: PlayerProps) {
       // stream's subtitle and caption tracks are not turned into text tracks the browser could show.
       const stream = new Hls({
         enableWorker: true,
-        maxBufferLength: 40,
-        backBufferLength: 30,
+        startPosition: from > 0 ? from : -1,
+        maxBufferLength: 15,
+        maxMaxBufferLength: 30,
+        backBufferLength: 15,
+        abrEwmaDefaultEstimate: 1_500_000,
+        fragLoadingTimeOut: 30_000,
+        fragLoadingMaxRetry: 4,
+        manifestLoadingTimeOut: 20_000,
         renderTextTracksNatively: false,
         enableCEA708Captions: false,
         // Reads downloaded copies (offline:// addresses); everything else loads as usual.
@@ -388,7 +394,13 @@ export default function Player(props: PlayerProps) {
         if (data.frag.type === "main") networkRecoveries = 0;
       });
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal || hls !== stream) return;
+        if (hls !== stream) return;
+        if (!data.fatal) {
+          if (data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR && video.seeking) {
+            stream.startLoad(video.currentTime);
+          }
+          return;
+        }
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           // A decoding hiccup or a stuck picture is worth two recoveries in a row; after that the
           // source counts as broken. Ones far apart are separate hiccups (a television playing
@@ -423,7 +435,7 @@ export default function Player(props: PlayerProps) {
     setStage("ready");
     const once = () => {
       video.removeEventListener("loadedmetadata", once);
-      if (from > 0) video.currentTime = from;
+      if (from > 0 && Math.abs(video.currentTime - from) > 1.5) video.currentTime = from;
       video.playbackRate = speed();
       void start();
     };
@@ -668,17 +680,22 @@ export default function Player(props: PlayerProps) {
     else video.pause();
   };
 
+  const seekTo = (target: number) => {
+    const next = clamp(target, 0, duration());
+    video.currentTime = next;
+    setPosition(next);
+    if (hls) hls.startLoad(next);
+  };
+
   const seek = (fraction: number) => {
     if (!duration()) return;
-    video.currentTime = clamp(fraction) * duration();
-    setPosition(video.currentTime);
+    seekTo(clamp(fraction) * duration());
     remember(video.currentTime, duration());
   };
 
   const nudge = (seconds: number) => {
     if (stage() !== "ready" || !duration()) return;
-    video.currentTime = clamp(video.currentTime + seconds, 0, duration());
-    setPosition(video.currentTime);
+    seekTo(video.currentTime + seconds);
     setRipple(seconds < 0 ? "back" : "forward");
     clearTimeout(rippleTimer);
     rippleTimer = window.setTimeout(() => setRipple(null), 520);
@@ -1213,6 +1230,7 @@ export default function Player(props: PlayerProps) {
     const sync = () => {
       setPosition(video.currentTime);
       if (Number.isFinite(video.duration)) setDuration(video.duration);
+      if (!video.seeking && video.readyState >= 3) setWaiting(false);
     };
     const onPlay = () => {
       if (!playStartedAt) {
@@ -1278,6 +1296,8 @@ export default function Player(props: PlayerProps) {
     video.addEventListener("waiting", onWaiting);
     video.addEventListener("playing", onFlowing);
     video.addEventListener("canplay", onFlowing);
+    video.addEventListener("canplaythrough", onFlowing);
+    video.addEventListener("seeked", onFlowing);
     document.addEventListener("fullscreenchange", onFullscreen);
     window.addEventListener("keydown", onKey);
     onCleanup(() => document.removeEventListener("fullscreenchange", onFullscreen));

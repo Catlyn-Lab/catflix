@@ -675,11 +675,11 @@ async function animeNativeStreams(id: string, episode: number): Promise<Streams 
   return null;
 }
 
-/**
- * Resolve one episode to a playable source. Catflix's server resolves and relays the HLS stream
- * directly (`/anime/stream`) so playback never depends on an external media proxy.
- */
-export async function animeStreams(id: string, episode: number): Promise<Streams> {
+/** Short-lived in-flight cache so Watch can prefetch while metadata loads. */
+const animeStreamCache = new Map<string, { at: number; pending: Promise<Streams> }>();
+const STREAM_CACHE_TTL = 60_000;
+
+async function fetchAnimeStreams(id: string, episode: number): Promise<Streams> {
   try {
     const response = await fetch(backendUrl(`/anime/resolve?${params({ id, ep: episode })}`), {
       headers: { accept: "application/json" },
@@ -703,6 +703,29 @@ export async function animeStreams(id: string, episode: number): Promise<Streams
   const payload = await bridged<BridgeSource>(`/resolve?${params({ id: numId || id, ep: episode, sv: 12 })}`);
   if (!payload.ok || !payload.playUrl) return { success: true, sources: [], subtitles: [] };
   return animeStreamResult(payload);
+}
+
+/**
+ * Resolve one episode to a playable source. Catflix's server resolves and relays the HLS stream
+ * directly (`/anime/stream`) so playback never depends on an external media proxy.
+ */
+export function animeStreams(id: string, episode: number): Promise<Streams> {
+  const key = `${id}:${episode}`;
+  const known = animeStreamCache.get(key);
+  if (known && Date.now() - known.at < STREAM_CACHE_TTL) return known.pending;
+  const pending = fetchAnimeStreams(id, episode).then((result) => {
+    if (!result.sources?.length) animeStreamCache.delete(key);
+    return result;
+  });
+  pending.catch(() => animeStreamCache.delete(key));
+  animeStreamCache.set(key, { at: Date.now(), pending });
+  if (animeStreamCache.size > 16) animeStreamCache.delete(animeStreamCache.keys().next().value!);
+  return pending;
+}
+
+/** Start resolving an anime episode early (e.g. while details/episodes load). */
+export function prefetchAnimeStreams(id: string, episode: number) {
+  void animeStreams(id, episode).catch(() => undefined);
 }
 
 /* ------------------------------------------------------------------- drama */

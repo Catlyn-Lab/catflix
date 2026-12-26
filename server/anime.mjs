@@ -242,6 +242,8 @@ const listCache = new Map();
 const episodeCache = new Map();
 const detailCache = new Map();
 const streamCache = new Map();
+const playlistCache = new Map();
+const KEEP_PLAYLIST = 5 * 60_000;
 /** Exact HTTPS media URLs discovered from resolved anime playlists (never an open proxy). */
 const allowedMedia = new Map();
 
@@ -627,7 +629,8 @@ export async function handleAnimeResolve(req, res, url) {
 /**
  * GET /anime/stream?url=<allowlisted-url>
  * Relays anime HLS playlists (rewriting child URLs to this route), segments and subtitles
- * directly from the anime CDN without passing through a third-party proxy.
+ * directly from the anime CDN without passing through a third-party proxy. Aborts the upstream
+ * download immediately when the viewer seeks or closes the connection.
  */
 export async function handleAnimeStream(req, res, url) {
   if (req.method !== "GET" && req.method !== "HEAD") return fail(res, 405, "read only");
@@ -638,29 +641,50 @@ export async function handleAnimeStream(req, res, url) {
     return fail(res, 400, "missing url");
   }
   if (!isAllowedMedia(target)) return fail(res, 403, "not an active anime stream");
+
+  const isLikelyPlaylist = /\.m3u8(?:$|\?)/i.test(target);
+  if (isLikelyPlaylist && req.method === "GET") {
+    const hit = cached(playlistCache, target, KEEP_PLAYLIST);
+    if (hit) {
+      res.writeHead(200, {
+        "Content-Type": "application/vnd.apple.mpegurl",
+        "Cache-Control": "public, max-age=120",
+        "Access-Control-Allow-Origin": "*",
+      });
+      res.end(hit);
+      return;
+    }
+  }
+
+  const abort = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) abort.abort();
+  });
+
   try {
     const upstream = await fetch(target, {
       method: req.method,
       headers: { "user-agent": USER_AGENT, accept: "*/*" },
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(45_000)]),
     });
     if (!upstream.ok) return fail(res, 502, `the stream answered ${upstream.status}`);
-    const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
-    const isPlaylist =
-      /mpegurl/i.test(contentType) || /\.m3u8(?:$|\?)/i.test(target);
+    const rawType = upstream.headers.get("content-type") ?? "application/octet-stream";
+    const isPlaylist = /mpegurl/i.test(rawType) || isLikelyPlaylist;
     if (isPlaylist && req.method === "GET") {
       const body = await upstream.text();
       const rewritten = body.trimStart().startsWith("#EXTM3U")
         ? rewritePlaylist(body, target)
         : body;
+      remember(playlistCache, target, rewritten, 400);
       res.writeHead(200, {
         "Content-Type": "application/vnd.apple.mpegurl",
-        "Cache-Control": "no-store",
+        "Cache-Control": "public, max-age=120",
         "Access-Control-Allow-Origin": "*",
       });
       res.end(rewritten);
       return;
     }
+    const contentType = /\.ts(?:\.[a-z0-9]+)?(?:$|\?)/i.test(target) ? "video/mp2t" : rawType;
     const headers = {
       "Content-Type": contentType,
       "Cache-Control": /\.vtt(?:$|\?)/i.test(target) ? "public, max-age=3600" : "public, max-age=600",
@@ -669,9 +693,11 @@ export async function handleAnimeStream(req, res, url) {
     const length = upstream.headers.get("content-length");
     if (length) headers["Content-Length"] = length;
     res.writeHead(upstream.status, headers);
+    res.flushHeaders?.();
     if (upstream.body && req.method === "GET") pipeBody(upstream.body, res);
     else res.end();
   } catch (error) {
+    if (abort.signal.aborted) return;
     if (!res.headersSent) fail(res, 502, `the stream could not be reached: ${error.message}`);
     else res.destroy();
   }

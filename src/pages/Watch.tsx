@@ -6,10 +6,9 @@ import { downloadId, offlineCopy } from "../lib/downloads";
 import {
   animeDetails,
   animeEpisodes,
-  animeStreams,
   dramaDetails,
   dramaEpisodes,
-  dramaStreams,
+  prefetchAnimeStreams,
 } from "../lib/sources";
 import { episodeLabel } from "../lib/format";
 import Player from "../components/Player";
@@ -140,6 +139,8 @@ export function WatchEpisode() {
     async (query) => {
       const target = { kind: kind(), titleId: query.id, season: query.season };
       const copy = offlineCopy(downloadId({ ...target, episode: query.episode }));
+      // Resolve the anime stream in parallel with metadata so playback starts faster.
+      if (kind() === "anime" && !copy) prefetchAnimeStreams(query.id, query.episode);
       let activeId = query.id;
       const loaded = await Promise.all([
         loadShow(kind(), query.id),
