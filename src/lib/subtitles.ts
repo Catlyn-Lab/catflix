@@ -88,6 +88,29 @@ export async function generatedFor(sources: string[]): Promise<Subtitle[]> {
 }
 
 /**
+ * Public subtitles for films and TV series, looked up on Catflix's server by TMDB/IMDb id and
+ * served cached from Catflix itself (so Catflix draws and can translate them directly).
+ */
+export async function mediaSubtitles(
+  type: "movie" | "tv",
+  id: string,
+  season?: number,
+  episode?: number,
+): Promise<Subtitle[]> {
+  const query = new URLSearchParams({ type, id });
+  if (type === "tv") {
+    query.set("season", String(season ?? 1));
+    query.set("episode", String(episode ?? 1));
+  }
+  try {
+    const { items } = await json<{ items: Subtitle[] }>(await call(`/subtitles/media?${query}`));
+    return items ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Alternative subtitles for an Asian drama episode from subtitle services, when the server is set
  * to use them (DRAMA_SUBTITLES=alternative); an empty list means "use the drama's own".
  */

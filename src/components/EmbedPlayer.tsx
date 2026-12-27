@@ -2,11 +2,12 @@ import { useNavigate } from "@solidjs/router";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import { account } from "../lib/account";
 import { track as trackEvent } from "../lib/analytics";
-import { params, type MediaType } from "../lib/api";
+import { params, type MediaType, type Subtitle } from "../lib/api";
+import { cueAt, loadCues, type Cue } from "../lib/captions";
 import { config } from "../lib/config";
 import { isBackKey, isTouch, usesDpad } from "../lib/device";
 import { mayWatch } from "../lib/guest";
-import { language, t } from "../lib/i18n";
+import { language, matchesLanguage, t } from "../lib/i18n";
 import { watchedSome } from "../lib/later";
 import { directionOf, moveFocus } from "../lib/spatial";
 import {
@@ -17,7 +18,15 @@ import {
   savePrefs,
   saveProgress,
 } from "../lib/store";
+import {
+  asSubtitle,
+  generatedFor,
+  generatedStatus,
+  mediaSubtitles,
+  type Generated,
+} from "../lib/subtitles";
 import { flushSync } from "../lib/sync";
+import SubtitleMaker from "./SubtitleMaker";
 import { SignUpWall } from "./account";
 import {
   Back,
@@ -33,6 +42,7 @@ import {
   SkipBack,
   SkipForward,
   Sliders,
+  SparkleIcon,
   Volume,
 } from "./ui";
 
@@ -50,8 +60,7 @@ export type EmbedPlayerProps = {
 };
 
 type Panel = "subtitles" | "speed" | "source";
-type Option = { label: string; hint?: string; active: boolean; pick: () => void };
-type TrackItem = { index: number; label: string };
+type Option = { label: string; hint?: string; active: boolean; action?: boolean; pick: () => void };
 
 type BridgeEvent = {
   event?: string;
@@ -68,9 +77,6 @@ type BridgeEvent = {
   playbackRate?: number;
   provider?: string;
   providers?: (string | { id?: string; name?: string; label?: string })[];
-  subtitles?: (string | { index?: number; label?: string; lang?: string; language?: string })[];
-  subtitleIndex?: number;
-  activeSubtitle?: number;
   season?: number;
   episode?: number;
 };
@@ -96,6 +102,9 @@ const clock = (seconds: number) => {
 };
 
 const clamp = (value: number, low = 0, high = 1) => Math.min(Math.max(value, low), high);
+
+const captionName = (entry: Subtitle) =>
+  (entry.label ?? entry.language ?? entry.lang ?? "Subtitles").replace(/^subtitles?\s*[•·:–-]\s*/i, "");
 
 const progressKeyOf = (props: EmbedPlayerProps) =>
   props.type === "movie"
@@ -124,12 +133,16 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
   let readyFallbackTimer = 0;
   let tickTimer = 0;
   let stateTimer = 0;
+  let captionTimer = 0;
+  let subPollTimer = 0;
   let lastTap = 0;
   let pointerKind = "mouse";
   let lastSavedAt = 0;
   let startedAt = 0;
   let seekLockUntil = 0;
   let lastTickAt = 0;
+  let fallbackNoticed = false;
+  let subLoadSeq = 0;
 
   const initialPrefs = loadPrefs();
   const [frameSrc, setFrameSrc] = createSignal("");
@@ -150,14 +163,20 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
   const [scrub, setScrub] = createSignal<number | null>(null);
   const [hover, setHover] = createSignal<number | null>(null);
   const [panel, setPanel] = createSignal<Panel | null>(null);
+  const [maker, setMaker] = createSignal(false);
   const [fullscreen, setFullscreen] = createSignal(false);
   const [toast, setToast] = createSignal("");
   const [ripple, setRipple] = createSignal<"back" | "forward" | null>(null);
   const [countdown, setCountdown] = createSignal<number | null>(null);
   const [provider, setProvider] = createSignal("auto");
   const [providers, setProviders] = createSignal(DEFAULT_PROVIDERS);
-  const [subtitles, setSubtitles] = createSignal<TrackItem[]>([]);
+
+  /* ---- Catflix subtitles ---- */
+  const [subtitles, setSubtitles] = createSignal<Subtitle[]>([]);
   const [track, setTrack] = createSignal(-1);
+  const [cues, setCues] = createSignal<Cue[]>([]);
+  const [caption, setCaption] = createSignal("");
+  const [shift, setShift] = createSignal(0);
 
   const entryKey = () => {
     const key = progressKeyOf(props);
@@ -169,6 +188,9 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
     if (!embedOrigin || !frame?.contentWindow) return;
     frame.contentWindow.postMessage(command, embedOrigin);
   };
+
+  /** Always keep the iframe's own subtitles off so Catflix draws captions cleanly without doubles. */
+  const silenceFrameSubtitles = () => post({ action: "setSubtitle", index: -1 });
 
   const remember = (at: number, total: number, force = false) => {
     if (!(total > 60) || !Number.isFinite(at) || at < 0) return;
@@ -232,6 +254,149 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
         setCountdown(left);
       }
     }, 1000);
+  };
+
+  /* ---- Catflix subtitle selection & rendering ---- */
+
+  const sources = () => subtitles().filter((entry) => !entry.generated);
+
+  const percentOf = (entry: Subtitle) => {
+    const g = entry.generated;
+    return g && g.total > 0 ? Math.min(99, Math.round((g.done / g.total) * 100)) : 0;
+  };
+
+  const bestCaption = (list: Subtitle[]) => {
+    if (!list.length) return -1;
+    const lang = language();
+    const match = (code: "id" | "en") =>
+      list.findIndex((entry) => matchesLanguage(entry, code) && entry.generated?.status !== "failed");
+    const preferred = match(lang);
+    if (preferred >= 0) return preferred;
+    const english = match("en");
+    if (english >= 0) {
+      if (lang === "id" && !fallbackNoticed) {
+        fallbackNoticed = true;
+        say(t("player.noIndonesian"), 3400);
+      }
+      return english;
+    }
+    return 0;
+  };
+
+  const preferredCaption = (list: Subtitle[]) => (loadPrefs().subtitlesOff ? -1 : bestCaption(list));
+
+  const watchGenerated = (id: number, url: string) => {
+    clearTimeout(subPollTimer);
+    const step = async () => {
+      try {
+        const status = await generatedStatus(id);
+        setSubtitles((list) =>
+          list.map((entry) => (entry.generated?.id === id ? asSubtitle(status) : entry)),
+        );
+        const activeTrack = subtitles()[track()];
+        if (activeTrack?.url === url) {
+          const parsed = await loadCues(url, true).catch(() => []);
+          if (subtitles()[track()]?.url === url) setCues(parsed);
+        }
+        if (status.status === "working") {
+          subPollTimer = window.setTimeout(() => void step(), 2200);
+        }
+      } catch {
+        subPollTimer = window.setTimeout(() => void step(), 4000);
+      }
+    };
+    subPollTimer = window.setTimeout(() => void step(), 1800);
+  };
+
+  const pickTrack = (index: number, manual = true) => {
+    clearTimeout(subPollTimer);
+    setTrack(index);
+    setShift(0);
+    setCues([]);
+    setCaption("");
+    if (manual) savePrefs({ subtitlesOff: index < 0 });
+    silenceFrameSubtitles();
+    if (index < 0) return;
+
+    const chosen = subtitles()[index];
+    if (!chosen) return;
+    if (manual) {
+      trackEvent("subtitle_on", {
+        title: titleKey(),
+        lang: chosen.lang ?? chosen.language ?? chosen.label,
+        generated: Boolean(chosen.generated),
+      });
+    }
+    const loadId = ++subLoadSeq;
+    void loadCues(chosen.url, true)
+      .then((parsed) => {
+        if (loadId !== subLoadSeq || track() !== index) return;
+        setCues(parsed);
+        if (parsed.length) setCaption(cueAt(parsed, position() - shift()));
+      })
+      .catch(() => {
+        if (loadId === subLoadSeq && manual) say(t("player.subtitlesFailed"), 2400);
+      });
+    if (chosen.generated?.status === "working") {
+      watchGenerated(chosen.generated.id, chosen.url);
+    }
+  };
+
+  const toggleCaptions = () => {
+    if (!subtitles().length) return;
+    if (track() >= 0) {
+      pickTrack(-1);
+      say(t("player.subtitlesOff"));
+    } else {
+      const index = Math.max(0, bestCaption(subtitles()));
+      pickTrack(index);
+      say(captionName(subtitles()[index]));
+    }
+  };
+
+  const moveSubtitles = (by: number) => {
+    const next = Math.round((shift() + by) * 10) / 10;
+    setShift(next);
+    say(
+      next
+        ? t("player.subtitleShift", { seconds: next > 0 ? `+${next}` : String(next) })
+        : t("player.subtitleInSync"),
+      1500,
+    );
+  };
+
+  const addGenerated = (entry: Generated) => {
+    const item = asSubtitle(entry);
+    const list = subtitles();
+    const existing = list.findIndex((row) => row.generated?.id === entry.id);
+    const nextList =
+      existing >= 0 ? list.map((row, idx) => (idx === existing ? item : row)) : [...list, item];
+    setSubtitles(nextList);
+    setMaker(false);
+    const nextIndex = existing >= 0 ? existing : nextList.length - 1;
+    pickTrack(nextIndex);
+    say(captionName(item), 1600);
+  };
+
+  const loadSubtitles = async (wanted: string) => {
+    const list = await mediaSubtitles(props.type, props.id, props.seasonNumber, props.episodeNumber);
+    if (entryKey() !== wanted) return;
+    setSubtitles(list);
+    const auto = preferredCaption(list);
+    if (auto >= 0) pickTrack(auto, false);
+
+    if (!list.length) return;
+    const made = await generatedFor(list.map((entry) => entry.source ?? entry.url));
+    if (!made.length || entryKey() !== wanted) return;
+    const combined = [...list, ...made];
+    setSubtitles(combined);
+    if (!loadPrefs().subtitlesOff) {
+      const wantedIdx = preferredCaption(combined);
+      // Upgrade to a previously translated subtitle in the viewer's language if the original lacked one.
+      if (wantedIdx >= list.length && (auto < 0 || !matchesLanguage(list[auto], language()))) {
+        pickTrack(wantedIdx, false);
+      }
+    }
   };
 
   /* ---- analytics ---- */
@@ -359,12 +524,6 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
     closePanel();
   };
 
-  const pickSubtitle = (index: number, label: string) => {
-    setTrack(index);
-    post({ action: "setSubtitle", index });
-    say(index < 0 ? t("player.subtitlesOff") : label, 1400);
-  };
-
   const toggleFullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     else void root.requestFullscreen?.().catch(() => {});
@@ -397,45 +556,56 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
   };
 
   const openPanel = (which?: Panel) => {
-    setPanel(which ?? "source");
+    setMaker(false);
+    setPanel(which ?? (subtitles().length ? "subtitles" : "source"));
     setActive(true);
     clearTimeout(idleTimer);
     focusPanel();
   };
 
   const closePanel = () => {
+    setMaker(false);
     setPanel(null);
     wake();
     if (usesDpad) playButton?.focus({ preventScroll: true });
   };
 
   const panels = createMemo<{ id: Panel; label: string }[]>(() => [
-    { id: "source", label: t("player.source") },
     ...(subtitles().length ? [{ id: "subtitles" as const, label: t("player.subtitles") }] : []),
     { id: "speed", label: t("player.speed") },
+    { id: "source", label: t("player.source") },
   ]);
 
   const options = createMemo<Option[]>(() => {
     const current = panel();
-    if (current === "source") {
-      return providers().map((entry) => ({
-        label: entry.label,
-        active: provider().toLowerCase() === entry.id.toLowerCase(),
-        pick: () => pickProvider(entry.id, entry.label),
-      }));
-    }
     if (current === "subtitles") {
       return [
-        {
-          label: t("player.off"),
-          active: track() < 0,
-          pick: () => pickSubtitle(-1, t("player.off")),
-        },
-        ...subtitles().map((entry) => ({
-          label: entry.label,
-          active: track() === entry.index,
-          pick: () => pickSubtitle(entry.index, entry.label),
+        { label: t("player.off"), active: track() < 0, pick: () => pickTrack(-1) },
+        ...subtitles().map((entry, index) => ({
+          label: captionName(entry),
+          hint:
+            entry.generated?.status === "working"
+              ? t("maker.inProgress", { percent: percentOf(entry) })
+              : undefined,
+          active: track() === index,
+          pick: () => pickTrack(index),
         })),
+        ...(track() >= 0
+          ? [
+              {
+                label: t("player.subtitlesEarlier"),
+                hint: shift()
+                  ? t("player.subtitleShift", { seconds: shift() > 0 ? `+${shift()}` : String(shift()) })
+                  : undefined,
+                active: false,
+                pick: () => moveSubtitles(-0.5),
+              },
+              { label: t("player.subtitlesLater"), active: false, pick: () => moveSubtitles(0.5) },
+            ]
+          : []),
+        ...(sources().length
+          ? [{ label: t("maker.create"), active: false, action: true, pick: () => setMaker(true) }]
+          : []),
       ];
     }
     if (current === "speed") {
@@ -443,6 +613,13 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
         label: rate === 1 ? t("player.normal") : `${rate}×`,
         active: speed() === rate,
         pick: () => applySpeed(rate),
+      }));
+    }
+    if (current === "source") {
+      return providers().map((entry) => ({
+        label: entry.label,
+        active: provider().toLowerCase() === entry.id.toLowerCase(),
+        pick: () => pickProvider(entry.id, entry.label),
       }));
     }
     return [];
@@ -506,7 +683,7 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
       controls: 0,
       progress: 0,
       skipIntro: 0,
-      defaultSub: untrack(language),
+      defaultSub: "off",
       color: "ff2947",
     });
     return `${config.embedBase}${path}?${query}`;
@@ -516,8 +693,10 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
     stopCountdown();
     endPlayback("next");
     clearTimeout(readyFallbackTimer);
+    clearTimeout(subPollTimer);
     lastSavedAt = 0;
     seekLockUntil = 0;
+    fallbackNoticed = false;
     setPosition(0);
     setDuration(0);
     setBuffered(0);
@@ -525,6 +704,11 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
     setWaiting(false);
     setSubtitles([]);
     setTrack(-1);
+    setCues([]);
+    setCaption("");
+    setShift(0);
+    setMaker(false);
+    setPanel(null);
     setStage("loading");
     setFrameSrc("");
 
@@ -543,6 +727,7 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
     }
     setWalled(false);
     setFrameSrc(buildUrl(start));
+    void loadSubtitles(wanted);
     wake();
   };
 
@@ -588,19 +773,6 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
         .filter((entry): entry is { id: string; label: string } => Boolean(entry));
       if (normalized.length) setProviders(normalized);
     }
-    if (Array.isArray(data.subtitles)) {
-      const parsed = data.subtitles
-        .map((entry, idx) => {
-          if (typeof entry === "string") return { index: idx, label: entry };
-          const index = typeof entry.index === "number" ? entry.index : idx;
-          const label = entry.label ?? entry.language ?? entry.lang ?? t("player.trackNumber", { number: idx + 1 });
-          return { index, label };
-        })
-        .filter((entry) => entry.label);
-      setSubtitles(parsed);
-    }
-    if (typeof data.subtitleIndex === "number") setTrack(data.subtitleIndex);
-    else if (typeof data.activeSubtitle === "number") setTrack(data.activeSubtitle);
     if (typeof data.speed === "number" && data.speed > 0) setSpeed(data.speed);
     else if (typeof data.playbackRate === "number" && data.playbackRate > 0) setSpeed(data.playbackRate);
   };
@@ -619,12 +791,15 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
       const kind = data.event.split(":").pop();
       ingestPayload(data);
 
-      if (kind === "ready") {
+      if (kind === "ready" || kind === "serverchange") {
         clearTimeout(readyFallbackTimer);
-        setStage("ready");
+        if (kind === "ready") setStage("ready");
         setWaiting(false);
         markStarted();
         post({ action: "setVolume", volume: muted() ? 0 : volume() });
+        silenceFrameSubtitles();
+        window.setTimeout(silenceFrameSubtitles, 1500);
+        window.setTimeout(silenceFrameSubtitles, 3500);
         post({ action: "getState" });
         wake();
         return;
@@ -636,6 +811,7 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
         setPlaying(true);
         setWaiting(false);
         lastTickAt = performance.now();
+        silenceFrameSubtitles();
         markStarted();
         wake();
         return;
@@ -649,12 +825,14 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
         return;
       }
 
-      if (kind === "progress") {
+      if (kind === "timeupdate" || kind === "progress" || kind === "seeked") {
         clearTimeout(readyFallbackTimer);
         if (stage() === "loading") setStage("ready");
         setWaiting(false);
         markStarted();
-        if (data.paused === undefined && data.playing === undefined) setPlaying(true);
+        if (kind === "timeupdate" && data.paused === undefined && data.playing === undefined) {
+          setPlaying(true);
+        }
         remember(position(), duration());
         return;
       }
@@ -699,7 +877,8 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
 
       if (isBackKey(event)) {
         event.preventDefault();
-        if (panel()) closePanel();
+        if (maker()) setMaker(false);
+        else if (panel()) closePanel();
         else if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
         else leave();
         return;
@@ -708,7 +887,7 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
       const direction = directionOf(event.key);
 
       if (panel()) {
-        if (direction && sheet) {
+        if (direction && sheet && !typing) {
           event.preventDefault();
           moveFocus(direction, sheet);
         }
@@ -766,6 +945,7 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
         ArrowDown: () => applyVolume(volume() - 0.05),
         f: toggleFullscreen,
         m: toggleMute,
+        c: toggleCaptions,
         n: goNext,
         MediaTrackNext: goNext,
       };
@@ -784,10 +964,15 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
       const total = duration();
       if (!(total > 0)) return;
       const now = performance.now();
-      const dt = lastTickAt ? ((now - lastTickAt) / 1000) * speed() : 0.5;
+      const dt = lastTickAt ? ((now - lastTickAt) / 1000) * speed() : 0.2;
       lastTickAt = now;
       if (dt > 0 && dt < 2) setPosition((prev) => clamp(prev + dt, 0, total));
-    }, 500);
+    }, 200);
+
+    captionTimer = window.setInterval(() => {
+      const list = cues();
+      setCaption(list.length ? cueAt(list, position() - shift()) : "");
+    }, 120);
 
     stateTimer = window.setInterval(() => {
       if (frameSrc() && !walled()) post({ action: "getState" });
@@ -802,8 +987,10 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
       clearTimeout(toastTimer);
       clearTimeout(rippleTimer);
       clearTimeout(readyFallbackTimer);
+      clearTimeout(subPollTimer);
       clearInterval(countdownTimer);
       clearInterval(tickTimer);
+      clearInterval(captionTimer);
       clearInterval(stateTimer);
       window.removeEventListener("message", onMessage);
       window.removeEventListener("keydown", onKeyDown);
@@ -841,11 +1028,13 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
             referrerpolicy="strict-origin-when-cross-origin"
             sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
             onLoad={() => {
+              silenceFrameSubtitles();
               post({ action: "getState" });
               clearTimeout(readyFallbackTimer);
               readyFallbackTimer = window.setTimeout(() => {
                 if (stage() === "loading") {
                   setStage("ready");
+                  silenceFrameSubtitles();
                   post({ action: "play" });
                   post({ action: "getState" });
                   wake();
@@ -868,6 +1057,12 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
           if (pointerKind === "mouse") toggleFullscreen();
         }}
       />
+
+      <Show when={caption() && stage() === "ready"}>
+        <div class="captions">
+          <span>{caption()}</span>
+        </div>
+      </Show>
 
       <Show when={ripple()}>
         {(side) => (
@@ -1107,7 +1302,10 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
                     role="tab"
                     aria-selected={panel() === entry.id}
                     data-active={panel() === entry.id || undefined}
-                    onClick={() => setPanel(entry.id)}
+                    onClick={() => {
+                      setMaker(false);
+                      setPanel(entry.id);
+                    }}
                   >
                     {entry.label}
                   </button>
@@ -1118,30 +1316,55 @@ export default function EmbedPlayer(props: EmbedPlayerProps) {
               <Close />
             </button>
           </div>
-          <div class="sheet-list">
-            <For each={options()}>
-              {(entry) => (
-                <button
-                  class="option"
-                  data-active={entry.active || undefined}
-                  onClick={() => {
-                    entry.pick();
-                    wake();
-                  }}
-                >
-                  <span>
-                    {entry.label}
-                    <Show when={entry.hint}>
-                      <small>{entry.hint}</small>
-                    </Show>
-                  </span>
-                  <Show when={entry.active}>
-                    <Check />
-                  </Show>
-                </button>
-              )}
-            </For>
-          </div>
+          <Show
+            when={maker() && panel() === "subtitles"}
+            fallback={
+              <div class="sheet-list">
+                <For each={options()}>
+                  {(entry) => (
+                    <button
+                      class={entry.action ? "option option-action" : "option"}
+                      data-active={entry.active || undefined}
+                      onClick={() => {
+                        entry.pick();
+                        wake();
+                      }}
+                    >
+                      <Show when={entry.action}>
+                        <SparkleIcon />
+                      </Show>
+                      <span>
+                        {entry.label}
+                        <Show when={entry.hint}>
+                          <small>{entry.hint}</small>
+                        </Show>
+                      </span>
+                      <Show when={entry.active}>
+                        <Check />
+                      </Show>
+                    </button>
+                  )}
+                </For>
+              </div>
+            }
+          >
+            <SubtitleMaker
+              title={{
+                kind: props.type,
+                id: props.id,
+                season: props.seasonNumber,
+                episode: props.episodeNumber,
+              }}
+              sources={sources()}
+              all={subtitles()}
+              sourceName={captionName}
+              onCreated={addGenerated}
+              onBack={() => {
+                setMaker(false);
+                focusPanel();
+              }}
+            />
+          </Show>
         </div>
       </Show>
     </div>

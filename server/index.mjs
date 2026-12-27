@@ -322,7 +322,11 @@ async function route(req, res) {
   if (at === "/recommend") return handleRecommend(req, res, user);
   if (at === "/guest/start") return handleGuest(req, res, user);
   if (at === "/events") return handleEvents(req, res, user);
-  if (at === "/subtitles/external" || at.startsWith("/subtitles/external/")) {
+  if (
+    at === "/subtitles/media" ||
+    at === "/subtitles/external" ||
+    at.startsWith("/subtitles/external/")
+  ) {
     return handleExternal(req, res, url);
   }
   if (at.startsWith("/subtitles")) return handleSubtitles(req, res, url, user);

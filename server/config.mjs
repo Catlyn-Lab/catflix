@@ -105,6 +105,7 @@ export const config = {
     // Optional: an account raises the daily download allowance.
     username: env.OPENSUBTITLES_USERNAME ?? "",
     password: env.OPENSUBTITLES_PASSWORD ?? "",
+    v3Url: trimSlash(env.OPENSUBTITLES_V3_URL || "https://opensubtitles-v3.strem.io"),
   },
   // Languages looked up, as two-letter codes.
   alternativeLanguages: (env.ALTERNATIVE_SUBTITLE_LANGUAGES || "en,id")

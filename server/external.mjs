@@ -23,17 +23,85 @@ const languageName = (code) => {
     return code;
   }
 };
-/** "EN", "english", "id", "indonesian", "pt-BR" → a two-letter code. */
+/** "EN", "english", "id", "indonesian", "pt-BR", "eng", "ind" → a two-letter code. */
+const ISO3 = {
+  eng: "en",
+  ind: "id",
+  msa: "ms",
+  may: "ms",
+  tgl: "tl",
+  fil: "tl",
+  jpn: "ja",
+  kor: "ko",
+  zho: "zh",
+  chi: "zh",
+  zht: "zh",
+  zhs: "zh",
+  tha: "th",
+  vie: "vi",
+  ara: "ar",
+  hin: "hi",
+  spa: "es",
+  fra: "fr",
+  fre: "fr",
+  deu: "de",
+  ger: "de",
+  por: "pt",
+  pob: "pt",
+  rus: "ru",
+  nld: "nl",
+  dut: "nl",
+  ita: "it",
+  tur: "tr",
+  pol: "pl",
+  swe: "sv",
+  dan: "da",
+  nor: "no",
+  fin: "fi",
+  heb: "he",
+  ell: "el",
+  gre: "el",
+  ces: "cs",
+  cze: "cs",
+  hun: "hu",
+  ron: "ro",
+  rum: "ro",
+  ukr: "uk",
+  bul: "bg",
+  hrv: "hr",
+  srp: "sr",
+  fas: "fa",
+  per: "fa",
+};
 const NAMES = Object.fromEntries(
-  ["en", "id", "ms", "tl", "ja", "ko", "zh", "th", "vi", "ar", "hi", "es", "fr", "de", "pt", "ru"].map(
-    (code) => [languageName(code).toLowerCase(), code],
-  ),
+  [
+    "en",
+    "id",
+    "ms",
+    "tl",
+    "ja",
+    "ko",
+    "zh",
+    "th",
+    "vi",
+    "ar",
+    "hi",
+    "es",
+    "fr",
+    "de",
+    "pt",
+    "ru",
+    "nl",
+    "it",
+    "tr",
+  ].map((code) => [languageName(code).toLowerCase(), code]),
 );
 const codeOf = (value) => {
   const text = String(value ?? "")
     .trim()
     .toLowerCase();
-  return NAMES[text] ?? NAMES[text.split(/[\s(]/)[0]] ?? text.split(/[-_]/)[0];
+  const base = text.split(/[-_\s(]/)[0];
+  return ISO3[text] ?? ISO3[base] ?? NAMES[text] ?? NAMES[base] ?? base;
 };
 
 export const alternativeReady = () =>
@@ -169,6 +237,119 @@ async function search(request) {
   return items;
 }
 
+const imdbIds = new Map();
+const IMDB_TTL = 24 * 60 * 60_000;
+
+/** Resolve a TMDB film/series id to its IMDb id (`tt…`) for public subtitle feeds. */
+async function imdbIdFor(type, id) {
+  if (/^tt\d+$/.test(id)) return id;
+  if (!/^\d+$/.test(id)) return "";
+  const key = `${type}:${id}`;
+  const cached = imdbIds.get(key);
+  if (cached && cached.until > Date.now()) return cached.value;
+
+  const { tmdbToken, tmdbKey, tmdbUrl } = config.trending;
+  if (!tmdbToken && !tmdbKey) return "";
+  const endpoint = `${tmdbUrl}/${type}/${id}/external_ids${tmdbToken ? "" : `?api_key=${encodeURIComponent(tmdbKey)}`}`;
+  const headers = { Accept: "application/json", ...(tmdbToken ? { Authorization: `Bearer ${tmdbToken}` } : {}) };
+  try {
+    const response = await fetch(endpoint, { headers, signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) return "";
+    const payload = await response.json().catch(() => ({}));
+    const value = typeof payload.imdb_id === "string" && /^tt\d+$/.test(payload.imdb_id) ? payload.imdb_id : "";
+    imdbIds.set(key, { value, until: Date.now() + IMDB_TTL });
+    if (imdbIds.size > 4000) imdbIds.delete(imdbIds.keys().next().value);
+    return value;
+  } catch {
+    return "";
+  }
+}
+
+const allowedStremioUrl = (value) => {
+  if (typeof value !== "string" || value.includes("~") || value.length > 500) return false;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    const configured = config.opensubtitles.v3Url ? new URL(config.opensubtitles.v3Url).hostname.toLowerCase() : "";
+    return host === "strem.io" || host.endsWith(".strem.io") || (Boolean(configured) && host === configured);
+  } catch {
+    return false;
+  }
+};
+
+const PRIORITY_LANGS = ["id", "en", "ms", "ja", "ko", "zh", "th", "vi", "es", "fr", "de", "pt", "ar", "hi", "ru"];
+const priorityRank = (code) => {
+  const idx = PRIORITY_LANGS.indexOf(code);
+  return idx >= 0 ? idx : PRIORITY_LANGS.length;
+};
+
+/** Public OpenSubtitles v3 feed for films and TV series (keyed by TMDB/IMDb id). */
+async function searchMedia({ type, id, season, episode }) {
+  const cacheKey = `media:${type}:${id}:${season ?? ""}:${episode ?? ""}`;
+  const cached = searches.get(cacheKey);
+  if (cached && cached.until > Date.now()) return cached.items;
+
+  if (!config.opensubtitles.v3Url) return [];
+  const imdbId = await imdbIdFor(type, id);
+  if (!imdbId) return [];
+
+  const target =
+    type === "tv"
+      ? `${config.opensubtitles.v3Url}/subtitles/series/${imdbId}:${season}:${episode}.json`
+      : `${config.opensubtitles.v3Url}/subtitles/movie/${imdbId}.json`;
+
+  let raw = [];
+  try {
+    const response = await fetch(target, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(TIMEOUT),
+    });
+    if (response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      raw = Array.isArray(payload.subtitles) ? payload.subtitles : [];
+    }
+  } catch (error) {
+    console.warn(`[subtitles] media feed: ${error.message}`);
+    return [];
+  }
+
+  const seenUrls = new Set();
+  const candidates = [];
+  for (const entry of raw) {
+    if (!allowedStremioUrl(entry?.url) || seenUrls.has(entry.url)) continue;
+    seenUrls.add(entry.url);
+    const lang = codeOf(entry.lang);
+    if (!/^[a-z]{2,3}$/.test(lang)) continue;
+    const score = Number(entry.g) || 0;
+    candidates.push({
+      provider: "stremio",
+      ref: entry.url,
+      lang,
+      release: entry.movieReleaseName ?? entry.subtitleFileName ?? "",
+      score,
+    });
+  }
+
+  candidates.sort(
+    (a, b) => priorityRank(a.lang) - priorityRank(b.lang) || a.lang.localeCompare(b.lang) || b.score - a.score,
+  );
+
+  const counts = {};
+  const items = [];
+  for (const entry of candidates) {
+    const cap = entry.lang === "id" || entry.lang === "en" ? 3 : 2;
+    counts[entry.lang] = (counts[entry.lang] ?? 0) + 1;
+    if (counts[entry.lang] > cap) continue;
+    items.push(entry);
+    if (items.length >= 40) break;
+  }
+
+  searches.set(cacheKey, { items, until: Date.now() + SEARCH_TTL });
+  if (searches.size > 2000) searches.delete(searches.keys().next().value);
+  return items;
+}
+
 /* ---------------------------------------------------------------- download */
 
 /** Text of a subtitle file in UTF-8, or Windows-1252 when it is not valid UTF-8. */
@@ -210,6 +391,14 @@ function fromZip(buffer, episode) {
 }
 
 async function download({ provider, ref, episode }) {
+  if (provider === "stremio") {
+    if (!allowedStremioUrl(ref)) throw new Error("that subtitle address is not allowed");
+    const response = await fetch(ref, { signal: AbortSignal.timeout(TIMEOUT) });
+    if (!response.ok) throw new Error(`Subtitle host answered ${response.status}`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length > MAX_FILE * 2) throw new Error("the file is too large");
+    return decode(bytes);
+  }
   if (provider === "subdl") {
     const response = await fetch(`${config.subdl.downloadUrl}${ref.startsWith("/") ? "" : "/"}${ref}`, {
       signal: AbortSignal.timeout(TIMEOUT),
@@ -237,9 +426,10 @@ const encodeId = (entry, episode) =>
   Buffer.from(`${entry.provider}~${entry.ref}~${episode}`).toString("base64url");
 const decodeId = (id) => {
   const [provider, ref, episode] = Buffer.from(id, "base64url").toString("utf8").split("~");
-  if (!["subdl", "opensubtitles"].includes(provider) || !ref) return null;
+  if (!["subdl", "opensubtitles", "stremio"].includes(provider) || !ref) return null;
   if (provider === "subdl" && !/^\/?subtitle\/[\w./-]+$/.test(ref)) return null;
   if (provider === "opensubtitles" && !/^\d+$/.test(ref)) return null;
+  if (provider === "stremio" && !allowedStremioUrl(ref)) return null;
   return { provider, ref, episode: Number(episode) || 1 };
 };
 
@@ -267,6 +457,30 @@ export const externalIdOf = (url) => {
 /* ------------------------------------------------------------------ routes */
 
 export async function handleExternal(req, res, url) {
+  if (url.pathname === "/subtitles/media") {
+    const type = url.searchParams.get("type") === "tv" ? "tv" : "movie";
+    const id = (url.searchParams.get("id") ?? "").trim().slice(0, 40);
+    const season = Math.max(1, Number(url.searchParams.get("season")) || 1);
+    const episode = Math.max(1, Number(url.searchParams.get("episode")) || 1);
+    if (!id) return fail(res, 400, "which title?");
+    if (!allow(`media-sub:${clientIp(req)}`, 180, 60 * 60_000)) {
+      return fail(res, 429, "too many subtitle searches for now, try again later");
+    }
+    const found = await searchMedia({ type, id, season, episode });
+    const seen = {};
+    return send(res, 200, {
+      items: found.map((entry) => {
+        seen[entry.lang] = (seen[entry.lang] ?? 0) + 1;
+        return {
+          url: `${config.publicUrl}/subtitles/external/${encodeId(entry, episode)}`,
+          lang: entry.lang,
+          label: `${languageName(entry.lang)}${seen[entry.lang] > 1 ? ` (${seen[entry.lang]})` : ""}`,
+          release: entry.release,
+        };
+      }),
+    });
+  }
+
   if (url.pathname === "/subtitles/external") {
     if (!alternativeReady()) return send(res, 200, { mode: "original", items: [] });
     const title = (url.searchParams.get("title") ?? "").trim().slice(0, 160);
